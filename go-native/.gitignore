@@ -1,0 +1,5 @@
+/.cache/
+/idle-game-go-native
+*.exe
+*.test
+*.out

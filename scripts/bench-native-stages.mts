@@ -1,10 +1,13 @@
 /**
- * Local-only parity check and latency benchmark: native Axum vs Hono on Node, GET /api/stages.
+ * Local-only parity and latency comparison: native Axum, Go, and Hono on Node, GET /api/stages.
  *
+ *   node axum-worker/scripts/generate-catalog.mjs
  *   cargo build --release --manifest-path axum-native/Cargo.toml
+ *   mkdir -p .tools
+ *   (cd go-native && go build -o ../.tools/idle-game-go-native .)  # append .exe on Windows
  *   npx tsx scripts/bench-native-stages.mts
  *
- * Both servers listen on 127.0.0.1, read the same throwaway embedded PostgreSQL and keep
+ * All servers listen on 127.0.0.1, read the same throwaway embedded PostgreSQL and keep
  * a pool of at most 10 connections. Only one of them is under load at any moment.
  *
  * Optional environment: BENCH_REQUESTS (measured per server and level, default 200),
@@ -47,7 +50,7 @@ assert.ok(LEVELS.every((level) => Number.isInteger(level) && level > 0), 'BENCH_
 const ROUNDS = Math.min(4, REQUESTS);
 const LEVEL_WARMUP = 48;
 const POOL_MAX = 10;
-const NAMES = ['hono', 'axum'] as const;
+const NAMES = ['hono', 'axum', 'go'] as const;
 
 type Name = (typeof NAMES)[number];
 interface Target { name: Name; port: number; child: ChildProcess; log: string }
@@ -164,7 +167,7 @@ async function waitReady(target: Target): Promise<void> {
   throw new Error(`${target.name} not ready: ${last}`);
 }
 
-/** Both servers must answer 200 JSON with the same parsed list; byte equality is reported, not required. */
+/** Require the same parsed JSON list from each server; report byte equality separately. */
 async function parity(targets: Target[], check: string) {
   const replies: Reply[] = [];
   const parsed: Stage[][] = [];
@@ -177,13 +180,15 @@ async function parity(targets: Target[], check: string) {
     replies.push(reply);
     parsed.push(body as Stage[]);
   }
-  assert.deepStrictEqual(parsed[1], parsed[0], `${check}: axum differs from hono`);
+  for (let i = 1; i < targets.length; i++) {
+    assert.deepStrictEqual(parsed[i], parsed[0], `${check}: ${targets[i].name} differs from hono`);
+  }
   const byName = <T,>(pick: (reply: Reply) => T) =>
     Object.fromEntries(targets.map((target, i) => [target.name, pick(replies[i])])) as Record<Name, T>;
   const summary = {
     check, status: byName((r) => r.status), stages: parsed[0].length,
     bodyBytes: byName((r) => Buffer.byteLength(r.text)), headerBytes: byName((r) => r.headerBytes),
-    byteIdentical: replies[0].text === replies[1].text,
+    byteIdentical: replies.every(reply => reply.text === replies[0].text),
   };
   console.log(`PASS ${check}: ${summary.stages} stages, byte-identical=${summary.byteIdentical}`);
   return { stages: parsed[0], texts: byName((r) => r.text), summary };
@@ -247,28 +252,31 @@ async function warmUp(targets: Target[], texts: Record<Name, string>, count: num
   }
 }
 
-/** Interleaved rounds with alternating order, so drift on the machine hits both servers alike. */
+/** Rotate the order each round to distribute machine drift across the servers. */
 async function measure(targets: Target[], texts: Record<Name, string>, concurrency: number) {
   await warmUp(targets, texts, LEVEL_WARMUP, concurrency);
-  const parts: Record<Name, Samples[]> = { hono: [], axum: [] };
+  const parts: Record<Name, Samples[]> = { hono: [], axum: [], go: [] };
   for (let r = 0; r < ROUNDS; r++) {
     const size = Math.floor(REQUESTS / ROUNDS) + (r < REQUESTS % ROUNDS ? 1 : 0);
-    for (const target of r % 2 ? [...targets].reverse() : targets) {
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[(r + i) % targets.length];
       parts[target.name].push(await batch(target, texts[target.name], size, concurrency));
     }
   }
-  return { hono: describe(parts.hono), axum: describe(parts.axum) };
+  return { hono: describe(parts.hono), axum: describe(parts.axum), go: describe(parts.go) };
 }
 
 async function main(): Promise<void> {
   const binary = join(root, 'axum-native', 'target', 'release',
     `idle-game-axum-native${process.platform === 'win32' ? '.exe' : ''}`);
   assert.ok(existsSync(binary), `Missing ${binary}; run cargo build --release --manifest-path axum-native/Cargo.toml`);
+  const goBinary = join(root, '.tools', `idle-game-go-native${process.platform === 'win32' ? '.exe' : ''}`);
+  assert.ok(existsSync(goBinary), `Missing ${goBinary}; run go build from go-native with this output path`);
 
   await mkdir(join(root, '.tools'), { recursive: true });
   tempDir = await mkdtemp(join(root, '.tools', 'native-bench-'));
   const dist = await compileHono();
-  const [pgPort, honoPort, axumPort] = await freePorts(3);
+  const [pgPort, honoPort, axumPort, goPort] = await freePorts(4);
   const password = randomBytes(18).toString('hex');
   const url = (app: string) =>
     `postgresql://postgres:${password}@127.0.0.1:${pgPort}/postgres?sslmode=disable&application_name=${app}`;
@@ -299,6 +307,10 @@ async function main(): Promise<void> {
       JWT_ACCESS_SECRET: randomBytes(32).toString('hex'), JWT_REFRESH_SECRET: randomBytes(32).toString('hex'),
     }));
     targets.push(start('axum', binary, [], axumPort, { DATABASE_URL: url('bench-axum') }));
+    targets.push(start('go', goBinary, [], goPort, {
+      DATABASE_URL: url('bench-go'),
+      CATALOG_PATH: join(root, 'axum-worker', 'src', 'catalog.generated.json'),
+    }));
     for (const target of targets) await waitReady(target);
 
     const count = async () => (await admin.query('SELECT 1 FROM game.stages')).rowCount;
@@ -316,15 +328,17 @@ async function main(): Promise<void> {
     assert.deepStrictEqual(seeded.stages.map((stage) => stage.id), ids);
     assert.ok(seeded.stages.every((stage) => stage.enabled && stage.progress === null));
 
-    // 3. Seeded rows look like the fallback, so prove both servers really read the database.
-    await admin.query("UPDATE game.stages SET name = 'bench-db-row' WHERE id = $1", [STAGES[1].id]);
+    // 3. Seeded rows look like the fallback, so prove every server reads the database.
+    await admin.query("UPDATE game.stages SET name = 'bench-db-row', enemy_set = 'invalid', enabled = 0, entry_requirement = 'clear_' WHERE id = $1", [STAGES[1].id]);
     const marked = await parity(targets, 'database-read-proof');
     assert.equal(marked.stages.find((stage) => stage.id === STAGES[1].id)?.name, 'bench-db-row');
+    assert.equal(marked.stages.find((stage) => stage.id === STAGES[1].id)?.enabled, false);
+    await admin.query('UPDATE game.stages SET enabled = 1 WHERE id = $1', [STAGES[1].id]);
     await withPostgresConnection(adminUrl, () => seed());
     const restored = await parity(targets, 'restored-seed');
     assert.deepStrictEqual(restored.stages, seeded.stages);
 
-    // 4. Latency on the seeded database. The first warmup fills both pools and lets the JIT settle.
+    // 4. Latency on the seeded database. Warm up connections and the Node JIT.
     await warmUp(targets, restored.texts, WARMUP, POOL_MAX);
     const latency: Record<string, Awaited<ReturnType<typeof measure>>> = {};
     const poolConnections: Record<string, Record<string, number>> = {};
@@ -332,9 +346,9 @@ async function main(): Promise<void> {
       const result = await measure(targets, restored.texts, concurrency);
       latency[`c${concurrency}`] = result;
       const { rows } = await admin.query<{ name: string; connections: number }>(
-        "SELECT application_name AS name, count(*)::int AS connections FROM pg_stat_activity WHERE application_name IN ('bench-hono', 'bench-axum') GROUP BY 1");
+        "SELECT application_name AS name, count(*)::int AS connections FROM pg_stat_activity WHERE application_name IN ('bench-hono', 'bench-axum', 'bench-go') GROUP BY 1");
       poolConnections[`c${concurrency}`] = Object.fromEntries(rows.map((row) => [row.name, row.connections]));
-      assert.ok(rows.length === 2 && rows.every((row) => row.connections <= POOL_MAX), 'unexpected pool connections');
+      assert.ok(rows.length === NAMES.length && rows.every((row) => row.connections <= POOL_MAX), 'unexpected pool connections');
       console.log(`\nconcurrency ${concurrency}`);
       console.table(Object.fromEntries(NAMES.map((name) => {
         const { errorKinds: _kinds, ...row } = result[name];
@@ -351,15 +365,16 @@ async function main(): Promise<void> {
         postgres: (await admin.query<{ server_version: string }>('SHOW server_version')).rows[0].server_version,
         gitHead: git('rev-parse', '--short', 'HEAD'), uncommittedChanges: git('status', '--porcelain') !== '',
         axumBinaryBytes: statSync(binary).size, axumBinaryBuiltAt: statSync(binary).mtime.toISOString(),
+        goBinaryBytes: statSync(goBinary).size, goBinaryBuiltAt: statSync(goBinary).mtime.toISOString(),
       },
       method: {
         requestsPerServerPerLevel: REQUESTS, rounds: ROUNDS, concurrency: LEVELS,
         initialWarmupPerServer: WARMUP, warmupPerServerPerLevel: LEVEL_WARMUP, poolMax: POOL_MAX,
         timing: 'request start to last response byte on keep-alive sockets; success = HTTP 200 with the verified body',
         caveats: [
-          'One machine over loopback: load generator, both servers and PostgreSQL share the CPU',
-          'Node serves on one JavaScript thread; the Axum Tokio runtime may use every logical CPU',
-          'Hono is the whole app (security headers, CORS, request id, metrics); Axum serves this one route without them',
+          'One machine over loopback: load generator, servers and PostgreSQL share the CPU',
+          'Node serves on one JavaScript thread; Tokio and Go can use multiple cores',
+          'Hono is the whole app (security headers, CORS, request id, metrics); Axum and Go serve one route without them',
           'p99 of a few hundred samples rests on the slowest few requests; no cold-start, memory or server CPU measurement',
         ],
       },
