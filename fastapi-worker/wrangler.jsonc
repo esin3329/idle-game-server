@@ -1,0 +1,28 @@
+{
+  // Private Worker: reachable only through a service binding.
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "idle-game-fastapi-stages",
+  "main": "src/main.py",
+  "compatibility_date": "2026-09-29",
+  "compatibility_flags": ["python_workers"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "build": {
+    "command": "node scripts/generate-catalog.mjs"
+  },
+  "observability": {
+    "logs": {
+      "enabled": true
+    }
+  },
+  "placement": {
+    "mode": "smart"
+  },
+  "hyperdrive": [
+    {
+      // Same non-secret config ID as the Hono Worker (../wrangler.jsonc).
+      "binding": "HYPERDRIVE",
+      "id": "ed9baf444863475ea51556edc2459094"
+    }
+  ]
+}

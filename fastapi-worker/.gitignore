@@ -1,0 +1,7 @@
+.venv/
+.venv-workers/
+.pytest_cache/
+.wrangler/
+__pycache__/
+python_modules/
+src/stage_catalog_generated.py

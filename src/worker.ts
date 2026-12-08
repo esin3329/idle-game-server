@@ -12,6 +12,7 @@ interface WorkerEnvironment {
   readonly ASSETS: Fetcher;
   readonly HYPERDRIVE?: Hyperdrive;
   readonly DATABASE_URL?: string;
+  readonly FASTAPI_STAGES?: Fetcher;
   readonly AI_RUNS_QUEUE: Queue<{ readonly runId: string }>;
 }
 const queueMessage = z.object({ runId: z.string().uuid() });
@@ -28,6 +29,10 @@ const worker = {
     if (path === '/health' || path === '/health/live' || path === '/api/health') return app.fetch(request);
     try {
       validateProductionSecrets();
+      if (env.FASTAPI_STAGES && request.method === 'GET' && path === '/api/stages'
+          && !request.headers.has('Authorization')) {
+        return await app.fetch(request, { FASTAPI_STAGES: env.FASTAPI_STAGES });
+      }
       return await withPostgresConnection(databaseUrl(env), () =>
         withRuntime(env.AI_RUNS_QUEUE, async () => app.fetch(request)));
     } catch (error) {

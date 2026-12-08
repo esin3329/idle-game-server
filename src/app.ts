@@ -19,7 +19,10 @@ import { logger } from './shared/logger.js';
 import { operatorAuth } from './shared/jwt-auth.js';
 import { recordRequest, getMetrics } from './shared/metrics.js';
 
-export const app = new Hono<{ Variables: { requestId: string; userId: string; role: string } }>();
+export const app = new Hono<{
+  Bindings: { FASTAPI_STAGES?: { fetch(request: Request): Promise<Response> } };
+  Variables: { requestId: string; userId: string; role: string };
+}>();
 
 let inFlightRequests = 0;
 
@@ -76,6 +79,19 @@ app.use('*', cors({
 }));
 
 app.use('*', bodyLimit({ maxSize: 50 * 1024 }));
+app.use('*', async (c, next) => {
+  const service = c.env?.FASTAPI_STAGES;
+  if (service && c.req.method === 'GET' && c.req.path === '/api/stages'
+      && !c.req.raw.headers.has('Authorization')) {
+    try {
+      return await service.fetch(c.req.raw);
+    } catch (error) {
+      logger.error({ error: error instanceof Error ? error.message : String(error) }, 'FastAPI stages request failed');
+      return c.json({ error: '서버에 연결할 수 없습니다.', code: 'DATABASE_UNAVAILABLE' }, 503);
+    }
+  }
+  await next();
+});
 app.use('*', postgresRequestTransaction);
 
 // ─── 에러 처리 ─────────────────────────────────────

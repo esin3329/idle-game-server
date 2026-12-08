@@ -39,6 +39,26 @@ npx wrangler deploy --dry-run --outdir .tools/worker-build
 
 게임·인증·운영 API의 정식 접두사는 `/api`입니다. Worker는 `/api/*`를 Hono로 보내고 그 외 경로는 관리자 정적 자산으로 처리합니다. 루트 `/health`, `/ready`, `/metrics`는 운영 상태 확인 경로입니다.
 
+## FastAPI 스테이지 목록 검증
+
+운영 기본값은 Hono입니다. `FASTAPI_STAGES` 서비스 바인딩을 추가한 환경에서만 `Authorization` 헤더가 없는 정확한 `GET /api/stages` 요청을 비공개 Python Worker가 처리합니다. 헤더가 있는 요청은 유효 여부에 관계없이 Hono가 처리하므로 플레이어 진행도는 이전하지 않습니다. 인증·재화·관리자·큐·Cron에도 변경이 없습니다.
+
+저장소 루트에서 Node.js 22 이상과 `uv`로 응답 계약과 Python Worker 번들을 확인합니다. 이 명령은 배포하거나 원격 DB에 연결하지 않습니다.
+
+```sh
+npm ci
+uv run --locked --project fastapi-worker pytest fastapi-worker/tests
+uv run --locked --directory fastapi-worker pywrangler deploy --dry-run
+```
+
+로컬에서 두 Worker를 연결하려면 마이그레이션을 적용한 **격리 PostgreSQL**을 준비하고 각 터미널에 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`를 해당 DB 연결 문자열로 설정합니다. Python Worker는 `uv run --locked --directory fastapi-worker pywrangler dev --port 8788`로 시작합니다. 루트 `wrangler.jsonc`의 임시 복사본을 같은 디렉터리에 두고 다음 항목을 추가합니다. `npm ci --prefix admin`과 `npm run build:admin` 실행 후 `npx wrangler dev --config <임시 설정 파일>`로 Hono Worker를 시작합니다.
+
+```json
+"services": [{ "binding": "FASTAPI_STAGES", "service": "idle-game-fastapi-stages" }]
+```
+
+Hono Worker 주소에서 `GET /api/stages`를 바인딩 전후로 비교합니다. 같은 DB 데이터의 응답과 헤더가 호환되어야 하며, `Authorization` 헤더를 보낸 요청은 계속 Hono 응답을 받아야 합니다. 스테이징 활성화 시에는 검증용 Hyperdrive와 최소 `SELECT` 권한의 DB 역할을 사용합니다. Python Worker 장애 시 해당 요청은 `503`을 반환합니다. Hono 설정에서 바인딩을 제거하고 재배포하면 스테이지 요청은 Hono로 돌아갑니다.
+
 ## 설정과 인증 전환
 
 - DB_DRIVER=postgres. Hyperdrive 바인딩 또는 DATABASE_URL이 필요합니다.

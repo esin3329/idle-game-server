@@ -1,0 +1,20 @@
+[project]
+name = "idle-game-fastapi-stages"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "asyncpg",
+    "fastapi",
+]
+
+[dependency-groups]
+dev = [
+    "httpx",
+    "pytest",
+    "workers-py",
+    "workers-runtime-sdk",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
