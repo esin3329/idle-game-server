@@ -1,0 +1,12 @@
+﻿[package]
+name = "idle-game-axum-native"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.8"
+deadpool-postgres = "0.14"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio-postgres = "0.7"
+url = "2"
