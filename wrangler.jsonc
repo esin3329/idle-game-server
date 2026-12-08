@@ -31,6 +31,12 @@
   "compatibility_flags": [
     "nodejs_compat"
   ],
+  "services": [
+    {
+      "binding": "FASTAPI_STAGES",
+      "service": "idle-game-fastapi-stages"
+    }
+  ],
   "queues": {
     "producers": [
       {
