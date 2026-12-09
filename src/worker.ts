@@ -5,6 +5,7 @@ import { processAiRun } from './ai/worker.js';
 import { expireStaleAiRuns, listQueuedAiRunIds } from './ai/runs.js';
 import { withRuntime } from './runtime.js';
 import { logger } from './shared/logger.js';
+import { STAGE_CACHE_HEADER, readStageCache, stageCacheKey, writeStageCache, type StageCacheContext } from './shared/stage-cache.js';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 
@@ -21,15 +22,28 @@ function databaseUrl(env: WorkerEnvironment): string {
   return url;
 }
 const worker = {
-  async fetch(request: Request, env: WorkerEnvironment): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnvironment, ctx?: StageCacheContext): Promise<Response> {
     const path = new URL(request.url).pathname;
     const isApi = path === '/api' || path.startsWith('/api/') || ['/health', '/health/live', '/ready', '/metrics'].includes(path);
     if (!isApi) return env.ASSETS.fetch(request);
     if (path === '/health' || path === '/health/live' || path === '/api/health') return app.fetch(request);
     try {
       validateProductionSecrets();
-      return await withPostgresConnection(databaseUrl(env), () =>
+      const cacheKey = stageCacheKey(request);
+      const cachedStagesBody = cacheKey ? await readStageCache(cacheKey) : undefined;
+      if (cachedStagesBody !== undefined) {
+        // HIT: DB 연결 없이 Hono를 통과시켜 미들웨어(헤더·로깅·메트릭)는 그대로 적용한다.
+        const hit = await app.fetch(request, { cachedStagesBody });
+        if (hit.status === 200) hit.headers.set(STAGE_CACHE_HEADER, 'HIT');
+        return hit;
+      }
+      const response = await withPostgresConnection(databaseUrl(env), () =>
         withRuntime(env.AI_RUNS_QUEUE, async () => app.fetch(request)));
+      if (cacheKey && response.status === 200) {
+        response.headers.set(STAGE_CACHE_HEADER, 'MISS');
+        await writeStageCache(cacheKey, response, ctx);
+      }
+      return response;
     } catch (error) {
       logger.error({ error: error instanceof Error ? error.message : String(error) }, 'Worker request failed');
       return Response.json({ error: '서버에 연결할 수 없습니다.', code: 'DATABASE_UNAVAILABLE' }, { status: 503 });
