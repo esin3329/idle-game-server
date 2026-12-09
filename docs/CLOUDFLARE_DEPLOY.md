@@ -39,6 +39,8 @@ npx wrangler deploy --dry-run --outdir .tools/worker-build
 
 게임·인증·운영 API의 정식 접두사는 `/api`입니다. Worker는 `/api/*`를 Hono로 보내고 그 외 경로는 관리자 정적 자산으로 처리합니다. 루트 `/health`, `/ready`, `/metrics`는 운영 상태 확인 경로입니다.
 
+인증 헤더가 없는 `GET /api/stages`는 Cloudflare의 데이터센터별 캐시에서 최대 30초 동안 응답 본문을 재사용합니다. 적중 시 PostgreSQL에 연결하지 않으며, 스테이지 활성화 같은 변경은 만료 후 다음 조회에 반영됩니다. `Authorization`이 있는 요청과 실패 응답은 캐시하지 않습니다. `X-Stage-Cache: HIT` 또는 `MISS`로 확인할 수 있으며, 요청 ID와 CORS 등은 요청마다 다시 생성합니다.
+
 ## 설정과 인증 전환
 
 - DB_DRIVER=postgres. Hyperdrive 바인딩 또는 DATABASE_URL이 필요합니다.

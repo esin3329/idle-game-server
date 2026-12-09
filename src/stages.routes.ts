@@ -3,6 +3,7 @@ import { jwtAuth } from './shared/jwt-auth.js';
 import { playerIdForUser } from './shared/player-identity.js';
 import { getBattleRepo } from './provider.js';
 import { STAGES, getStageBosses, parseStageJsonArray, requiredStageIdFor } from './data/stages.js';
+import type { StageCacheBindings } from './shared/stage-cache.js';
 
 const stagesRoutes = new Hono<{ Variables: { userId: string } }>();
 
@@ -21,6 +22,9 @@ async function getRecordWithLegacyFallback(repo: any, playerId: string, userId: 
 // ─── GET /stages — 스테이지 목록 + 플레이어 진행도 (JWT 있으면) ──
 
 stagesRoutes.get('/stages', async (c) => {
+  const cached = (c.env as StageCacheBindings | undefined)?.cachedStagesBody;
+  if (cached !== undefined) return c.body(cached, 200, { 'Content-Type': 'application/json' });
+
   const authHeader = c.req.header('Authorization');
   let userId: string | null = null;
 
