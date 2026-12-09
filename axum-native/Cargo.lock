@@ -495,8 +495,11 @@ name = "idle-game-axum-native"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "deadpool-postgres",
+ "hmac",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-postgres",
  "url",

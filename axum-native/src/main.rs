@@ -5,6 +5,7 @@ use std::{env, net::{IpAddr, Ipv4Addr, SocketAddr}};
 use tokio_postgres::NoTls;
 use url::Url;
 
+mod bench;
 #[path = "../../axum-worker/src/catalog.rs"]
 mod catalog;
 
@@ -33,7 +34,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = database_url.parse::<tokio_postgres::Config>()?;
     let pool = Pool::builder(Manager::new(config, NoTls)).max_size(10).build()?;
     let port = env::var("PORT")?.parse::<u16>()?;
+    let app = if env::var("EQUAL_BENCH").is_ok_and(|value| value == "1") {
+        bench::router(pool)?
+    } else {
+        Router::new().route("/api/stages", get(stages)).with_state(pool)
+    };
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
-    axum::serve(listener, Router::new().route("/api/stages", get(stages)).with_state(pool)).await?;
+    axum::serve(listener, app).await?;
     Ok(())
 }

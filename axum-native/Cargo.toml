@@ -5,8 +5,11 @@ edition = "2021"
 
 [dependencies]
 axum = "0.8"
+base64 = "0.23"
 deadpool-postgres = "0.14"
+hmac = "0.13"
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 tokio-postgres = "0.7"
 url = "2"

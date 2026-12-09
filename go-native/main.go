@@ -2,6 +2,7 @@
 // for a local comparison with the native Axum and Hono servers.
 //
 // Environment (all required): DATABASE_URL, PORT, CATALOG_PATH.
+// With EQUAL_BENCH=1 it serves the bench routes instead (see README.md).
 package main
 
 import (
@@ -50,6 +51,9 @@ func required(name string) (string, error) {
 }
 
 func run() error {
+	if os.Getenv("EQUAL_BENCH") == "1" {
+		return runBench() // bench.go
+	}
 	databaseURL, err := required("DATABASE_URL")
 	if err != nil {
 		return err

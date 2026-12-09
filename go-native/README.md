@@ -35,3 +35,27 @@ Test: `.tools/go/bin/go.exe test -C go-native ./...` (no database needed).
 - `pgxpool` pings a connection that was idle for over a second before reusing it
   (library default), which adds a round trip after pauses.
 - Boss lists are decoded once at startup; Axum rebuilds them per request.
+
+## Bench mode (`EQUAL_BENCH=1`)
+
+Replaces the stage route with the equal-comparison protocol. Same loopback listener
+and pool. Needs `DATABASE_URL`, `PORT`, `JWT_KEY` (ASCII), `BENCH_READ_SQL` and
+`BENCH_WRITE_SQL` (SQL file paths, read once at startup); `CATALOG_PATH` is not used.
+
+| Route | SQL parameters |
+|---|---|
+| `GET /bench/read` | `$1` = JWT `sub` |
+| `POST /bench/claim` | `$1` = JWT `sub`, `$2` = `Idempotency-Key` |
+
+Each statement returns at most one row with one `payload` text column, sent unchanged
+as `application/json`.
+
+| Status | Body `error` | When |
+|---|---|---|
+| 401 | `unauthorized` | no valid `Bearer` HS256 JWT; checked first |
+| 400 | `invalid_key` | claim without a UUID `Idempotency-Key` (either case) |
+| 404 | `not_found` | no row, or a NULL payload |
+| 503 | `database_unavailable` | any SQL or connection error |
+
+The JWT needs a numeric `exp` in the future (no leeway) and a lowercase UUID string
+`sub`. `nbf`, `iss` and `aud` are not checked.
