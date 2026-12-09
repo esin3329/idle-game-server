@@ -53,20 +53,21 @@ export function stageCacheKey(request: Request): Request | null {
 }
 
 /** 저장된 헤더(Date·Age·Cache-Control 등)는 버리고 본문만 돌려준다. */
-export function readStageCache(key: Request): Promise<string | undefined> {
+export async function readStageCache(key: Request): Promise<string | undefined> {
+  const cache = edgeCache();
+  if (!cache) return undefined;
   return bounded(async () => {
-    const hit = await edgeCache()?.match(key);
+    const hit = await cache.match(key);
     return hit?.status === 200 ? hit.text() : undefined;
   });
 }
 
 export async function writeStageCache(key: Request, response: Response, ctx?: StageCacheContext): Promise<void> {
-  const copy = response.clone();
-  const write = bounded(async () => {
-    await edgeCache()?.put(key, new Response(await copy.text(), {
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${TTL_SECONDS}` },
-    }));
-  });
+  const cache = edgeCache();
+  if (!cache) return;
+  const write = bounded(() => cache.put(key, new Response(response.clone().body, {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${TTL_SECONDS}` },
+  })));
   if (ctx) ctx.waitUntil(write);
   else await write;
 }

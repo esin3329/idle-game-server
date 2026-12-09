@@ -99,7 +99,7 @@ const ctx = {
 const workerFetch = worker.fetch as (request: Request, env: unknown, ctx?: unknown) => Promise<Response>;
 
 async function send(init: RequestInit = {}, url = CATALOG_URL, context: unknown = ctx): Promise<Response> {
-  const response = await workerFetch(new Request(url, init), env, context);
+  const response = await workerFetch(new Request(url, init), env, context ?? undefined);
   await Promise.all(background.splice(0));
   return response;
 }
@@ -219,7 +219,7 @@ describe('익명 스테이지 카탈로그 캐시', () => {
   });
 
   it('ctx 없이 호출해도 저장하고 HIT 한다', async () => {
-    const call = () => send({}, CATALOG_URL, undefined);
+    const call = () => send({}, CATALOG_URL, null);
     await expectCatalog(await call(), 'MISS', 'catalog-v1');
     catalogName = 'catalog-v2';
     await expectCatalog(await call(), 'HIT', 'catalog-v1');
@@ -350,7 +350,7 @@ describe('캐시 I/O 오류는 서비스를 중단시키지 않는다', () => {
     ['caches 전역 없음',() => { vi.stubGlobal('caches', undefined); }],
   ])('%s: ctx 유무와 무관하게 DB 결과를 200 으로 응답한다', async (_label, breakCache) => {
     breakCache();
-    for (const [name, context] of [['catalog-v1', ctx], ['catalog-v2', undefined]] as const) {
+    for (const [name, context] of [['catalog-v1', ctx], ['catalog-v2', null]] as const) {
       catalogName = name;
       const response = await send({ headers: { Origin: ORIGIN_A } }, CATALOG_URL, context);
       expect(response.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN_A);
