@@ -1,52 +1,29 @@
 /**
- * HTTP 통합 테스트 (Hono app.request + JSON 저장소 + 실제 JWT)
+ * HTTP 통합 테스트 (Hono app.request + 공유 인메모리 백엔드 + 실제 JWT)
  *
  * 라우트 → 미들웨어(JWT/멱등성/레이트리밋) → 서비스 → 저장소까지 한 번에 통과시킨다.
- * 모든 데이터 파일은 임시 디렉터리로 격리하며, Date만 고정해 시간 의존 검증을 결정론적으로 만든다.
+ * 모든 상태는 공유 인메모리 저장소에만 존재하며, Date만 고정해 시간 의존 검증을 결정론적으로 만든다.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import jwt from 'jsonwebtoken';
 
-// ─── 환경 격리 (store 모듈은 import 시점에 env/경로를 읽는다) ───────────
-// 셸/CI에서 상속된 AUTH_PROVIDER=supabase 등이 로컬 JSON 인증 흐름을 깨지 않도록 명시적으로 고정하고,
+// ─── 환경 격리 ──────────────────────────────────────────────────────────────
+// 셸/CI에서 상속된 AUTH_PROVIDER=supabase 등이 로컬 인증 흐름을 깨지 않도록 명시적으로 고정하고,
 // 파일 종료 시 원래 값을 복원한다.
 
-const STORE_ENV = [
-  'USERS', 'SESSIONS', 'SANCTIONS', 'PROFILES', 'WALLETS', 'LEDGER', 'ITEM_LEDGER',
-  'ADMIN_GRANTS', 'BATTLES', 'BEVENTS', 'RESULTS', 'PARTS', 'EQUIP', 'CONFIGS',
-  'BLUEPRINTS', 'CRAFTS', 'RESEARCH',
-] as const;
-const ISOLATED_ENV = [
-  'DB_DRIVER', 'AUTH_PROVIDER', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET',
-  ...STORE_ENV.map((name) => `DATA_FILE_${name}`),
-];
+const ISOLATED_ENV = ['DB_DRIVER', 'AUTH_PROVIDER', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'];
 const savedEnv = new Map(ISOLATED_ENV.map((name) => [name, process.env[name]]));
 
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 process.env.AUTH_PROVIDER = 'local';
 process.env.JWT_ACCESS_SECRET ||= 'dev-secret-change-in-production';
 process.env.JWT_REFRESH_SECRET ||= 'dev-secret-change-in-production';
 
-// 아래 동적 import는 위의 env 설정 이후에 모듈을 평가해야 하므로 정적 import로 대체할 수 없다.
-const tmpDir = mkdtempSync(join(tmpdir(), 'idle-game-integration-'));
-for (const name of STORE_ENV) {
-  process.env[`DATA_FILE_${name}`] = join(tmpDir, `${name.toLowerCase()}.json`);
-}
-
 const { app } = await import('../app.js');
 const { resetAllRepos } = await import('../provider.js');
-const { jsonAuthRepo, resetAuthStores } = await import('../store-auth.js');
-const { resetWalletStores } = await import('../store-wallet.js');
-const { resetBattleStores } = await import('../store-battle.js');
-const { resetCraftingStores } = await import('../store-crafting.js');
-const { resetItemLedger } = await import('../store-item-ledger.js');
-const { resetAdminStores } = await import('../store-admin.js');
-const { resetPartsStores } = await import('../store-parts.js');
-const { resetResearchStores } = await import('../store-research.js');
-const { setDataFilePath, createPlayer } = await import('../store.js');
+const { resetAllMemoryStores } = await import('../core/testing/memory-registry.js');
+const { memoryAuthRepo } = await import('../modules/auth/memory.repository.js');
+const { memoryPlayerRepo } = await import('../modules/player/memory.repository.js');
 const { clearRateLimits } = await import('../shared/rate-limit.js');
 const { clearIdempotencyCache } = await import('../shared/idempotency.js');
 
@@ -54,29 +31,13 @@ const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET!;
 const PASSWORD = 'integration-pass-1';
 const T0 = Date.now();
 
-function resetFiles(): void {
-  rmSync(tmpDir, { recursive: true, force: true });
-  mkdirSync(tmpDir, { recursive: true });
-  const dataFile = join(tmpDir, `players-${crypto.randomUUID()}.json`);
-  writeFileSync(dataFile, '[]', 'utf-8');
-  setDataFilePath(dataFile);
-}
-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(T0);
   clearIdempotencyCache();
   clearRateLimits();
-  resetFiles();
   resetAllRepos();
-  resetAuthStores();
-  resetWalletStores();
-  resetBattleStores();
-  resetCraftingStores();
-  resetItemLedger();
-  resetAdminStores();
-  resetPartsStores();
-  resetResearchStores();
+  resetAllMemoryStores();
 });
 
 afterEach(() => {
@@ -85,7 +46,7 @@ afterEach(() => {
 
 afterAll(() => {
   resetAllRepos();
-  rmSync(tmpDir, { recursive: true, force: true });
+  resetAllMemoryStores();
   for (const [name, value] of savedEnv) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -145,7 +106,7 @@ async function register(label = 'user'): Promise<TestUser> {
 async function registerAdmin(): Promise<string> {
   const now = new Date().toISOString();
   const id = `admin-${crypto.randomUUID()}`;
-  await jsonAuthRepo.createUser({
+  await memoryAuthRepo.createUser({
     id, email: `${id}@example.test`, nickname: id.slice(0, 20), passwordHash: '',
     status: 'active', role: 'admin', createdAt: now, updatedAt: now,
   });
@@ -153,9 +114,9 @@ async function registerAdmin(): Promise<string> {
 }
 
 /** 로그인 사용자의 플레이어를 레거시 player 저장소에도 만들어 /players/:id/* 라우트가 동작하게 한다. */
-function mirrorPlayer(user: TestUser): void {
+async function mirrorPlayer(user: TestUser): Promise<void> {
   const now = new Date().toISOString();
-  createPlayer({
+  await memoryPlayerRepo.createPlayer({
     id: user.playerId, nickname: user.nickname, apiKey: crypto.randomUUID(),
     electricity: 0, electricityPerSecond: 1, lastClaimedAt: now, createdAt: now, updatedAt: now,
   });
@@ -297,7 +258,7 @@ describe('인증 라이프사이클', () => {
   it('다른 사용자의 플레이어는 claim할 수 없고(403) 일반 사용자는 운영 API에 접근할 수 없다', async () => {
     const owner = await register('owner');
     const attacker = await register('attacker');
-    mirrorPlayer(owner);
+    await mirrorPlayer(owner);
     advance(100);
 
     const stolen = await call('POST', `/players/${owner.playerId}/claim`, { token: attacker.accessToken });
@@ -318,7 +279,7 @@ describe('인증 라이프사이클', () => {
 describe('지갑 멱등성 & 동시성', () => {
   async function playerWithIdle(seconds = 100): Promise<TestUser> {
     const user = await register('wallet');
-    mirrorPlayer(user);
+    await mirrorPlayer(user);
     advance(seconds);
     return user;
   }

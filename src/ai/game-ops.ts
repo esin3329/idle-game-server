@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { getAdminRepo } from '../provider.js';
 import { AppError } from '../shared/errors.js';
 import { bundledRunbooks } from './runbooks.js';
-import type { AdminRepository } from '../repository.js';
+import type { AdminRepository } from '../core/ports/admin.port.js';
 import { createCompletion, type ChatMessage, type ProviderId, type ToolDefinition } from './provider.js';
 import type { AiTokenUsage, AiToolAuditInput } from './runs.js';
 

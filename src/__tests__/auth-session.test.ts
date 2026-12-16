@@ -1,21 +1,16 @@
-import { afterAll, afterEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'core-forge-auth-'));
-for (const name of ['USERS', 'SESSIONS', 'SANCTIONS', 'PROFILES', 'WALLETS']) {
-  vi.stubEnv(`DATA_FILE_${name}`, join(directory, `${name.toLowerCase()}.json`));
-}
+vi.stubEnv('DB_DRIVER', 'memory');
 vi.stubEnv('JWT_REFRESH_EXPIRES_IN', '');
 const { registerUser, loginUser, refreshTokens, revokeRefreshToken } = await import('../shared/auth-service.js');
 const startedAt = new Date('2026-10-05T00:00:00Z');
 const day = 86_400_000;
 
+beforeEach(() => resetAllMemoryStores());
 afterEach(() => vi.useRealTimers());
 afterAll(() => {
   vi.unstubAllEnvs();
-  rmSync(directory, { recursive: true, force: true });
 });
 
 it('restores a login after twenty days and rejects its rotated token', async () => {

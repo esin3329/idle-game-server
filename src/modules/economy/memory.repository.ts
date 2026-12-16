@@ -1,23 +1,21 @@
 /**
- * 순수 인메모리 Wallet 저장소 (파일 I/O 없음)
+ * Pure in-memory Wallet repository backed by the shared memory database tables.
  *
- * 서비스 단위 테스트에서 DI로 주입하기 위한 구현체.
- * 기본 인스턴스(`memoryWalletRepo`)는 `resetAllMemoryStores()`로 초기화된다.
+ * `createMemoryWalletRepository()` without a database creates isolated state for DI tests.
+ * The default `memoryWalletRepo` uses `sharedMemoryDatabase` so every module shares one wallet
+ * and currency ledger.
  */
-import type { WalletBalance, CurrencyLedger } from '../../types.js';
-import type {
-  WalletRepository,
-  BalanceResult,
-  LedgerEntry,
-  AdjustBalanceParams,
-  WalletBalance as WalletBalanceInput,
-} from '../../core/ports/economy.port.js';
-import { registerMemoryReset } from '../../core/testing/memory-registry.js';
-import { AppError } from '../../shared/errors.js';
+import type { CurrencyLedger } from '../../types.js';
+import type { WalletRepository, BalanceResult, LedgerEntry, AdjustBalanceParams } from '../../core/ports/economy.port.js';
+import { createMemoryDatabase, sharedMemoryDatabase, type MemoryDatabase } from '../../core/memory/database.js';
+import {
+  createWalletRecord, memoryAdjustBalance, memoryGetBalance, memoryGetBalances,
+  memoryGetLedger, memoryUpdateEps, memoryUpdateLastClaimedAt,
+} from '../../core/memory/wallet.js';
 
 export interface MemoryWalletRepository extends WalletRepository {
   /** Seed/create a wallet row (used by the memory player repository on player creation). */
-  createWallet(wallet: WalletBalanceInput): Promise<WalletBalance>;
+  createWallet(wallet: import('../../core/ports/economy.port.js').WalletBalance): Promise<import('../../types.js').WalletBalance>;
   /** Raw ledger rows in insertion order (test inspection). */
   listLedgerRows(): CurrencyLedger[];
   reset(): void;
@@ -26,139 +24,61 @@ export interface MemoryWalletRepository extends WalletRepository {
 export interface MemoryWalletRepositoryOptions {
   /** Clock used for ledger `createdAt` (defaults to `new Date()`). */
   now?: () => Date;
+  /** Shared database to operate on; omitted creates isolated state. */
+  database?: MemoryDatabase;
 }
 
-function toBalanceResult(w: WalletBalance): BalanceResult {
-  return {
-    playerId: w.playerId,
-    currency: w.currency,
-    balance: w.electricity,
-    scrap: w.scrap,
-    electricityPerSecond: w.electricityPerSecond,
-    lastClaimedAt: w.lastClaimedAt,
-  };
-}
-
-export function createMemoryWalletRepository(options: MemoryWalletRepositoryOptions = {}): MemoryWalletRepository {
-  const now = options.now ?? (() => new Date());
-  const wallets = new Map<string, WalletBalance>();
-  let ledger: CurrencyLedger[] = [];
-
-  const findWallet = (playerId: string): WalletBalance | undefined => {
-    for (const w of wallets.values()) {
-      if (w.playerId === playerId || w.userId === playerId) return w;
-    }
-    return undefined;
-  };
-
+function createWalletRepository(db: MemoryDatabase, now: () => Date): MemoryWalletRepository {
   return {
     async createWallet(wallet) {
-      const stored: WalletBalance = { ...wallet, currency: wallet.currency ?? 'electricity', scrap: wallet.scrap ?? 0 };
-      wallets.set(stored.id, stored);
+      const stored = createWalletRecord(wallet);
+      db.wallets.set(stored.id, stored);
       return { ...stored };
     },
 
     listLedgerRows() {
-      return ledger.map((entry) => ({ ...entry }));
+      return db.currencyLedger.map((entry) => ({ ...entry }));
     },
 
     reset() {
-      wallets.clear();
-      ledger = [];
+      db.wallets.clear();
+      db.currencyLedger.length = 0;
     },
 
-    async getBalance(playerId) {
-      const wallet = findWallet(playerId);
-      return wallet ? toBalanceResult(wallet) : null;
+    async getBalance(playerId): Promise<BalanceResult | null> {
+      return memoryGetBalance(db, playerId);
     },
 
     async getBalances(playerIds) {
-      const requested = new Set(playerIds);
-      return Array.from(wallets.values())
-        .filter((w) => requested.has(w.playerId))
-        .map(toBalanceResult);
+      return memoryGetBalances(db, playerIds);
     },
 
     async adjustBalance(params: AdjustBalanceParams) {
-      const { playerId, amount, source, idempotencyKey, currency = 'electricity', reason = '', referenceType = '', referenceId = '' } = params;
-      if (!idempotencyKey) throw new AppError('멱등성 키가 필요합니다.', 400, 'MISSING_IDEMPOTENCY_KEY');
-
-      const existing = ledger.find((entry) => entry.idempotencyKey === idempotencyKey);
-      if (existing) {
-        const sameRequest = (existing.playerId === playerId || existing.userId === playerId)
-          && existing.amount === amount && existing.currency === currency && existing.source === source
-          && existing.reason === reason && existing.referenceType === referenceType && existing.referenceId === referenceId;
-        if (!sameRequest) throw new AppError('동일한 키가 다른 재화 요청에 사용되었습니다.', 409, 'IDEMPOTENCY_CONFLICT');
-        return { balanceAfter: existing.balanceAfter, success: false };
-      }
-
-      const wallet = findWallet(playerId);
-      if (!wallet) throw new AppError('지갑을 찾을 수 없습니다.', 404, 'WALLET_NOT_FOUND');
-
-      const currentBalance = currency === 'scrap' ? wallet.scrap : wallet.electricity;
-      const balanceAfter = currentBalance + amount;
-      if (balanceAfter < 0) throw new AppError('잔액이 부족합니다.', 400, 'INSUFFICIENT_BALANCE');
-
-      const timestamp = now().toISOString();
-      if (currency === 'scrap') {
-        wallet.scrap = balanceAfter;
-      } else {
-        wallet.electricity = balanceAfter;
-        wallet.balance = balanceAfter;
-      }
-      wallet.updatedAt = timestamp;
-
-      ledger.push({
-        id: crypto.randomUUID(),
-        playerId: wallet.playerId,
-        userId: wallet.userId,
-        currency,
-        amount,
-        balanceAfter,
-        source,
-        reason,
-        referenceType,
-        referenceId,
-        idempotencyKey,
-        requestHash: '',
-        createdAt: timestamp,
-      });
-      return { balanceAfter, success: true };
+      return memoryAdjustBalance(db, params, now);
     },
 
     async updateEps(playerId, newEps) {
-      const wallet = findWallet(playerId);
-      if (!wallet) return;
-      wallet.electricityPerSecond = newEps;
-      wallet.updatedAt = now().toISOString();
+      memoryUpdateEps(db, playerId, newEps, now);
     },
 
     async updateLastClaimedAt(playerId, claimedAt) {
-      const wallet = findWallet(playerId);
-      if (!wallet) return;
-      wallet.lastClaimedAt = claimedAt;
-      wallet.updatedAt = now().toISOString();
+      memoryUpdateLastClaimedAt(db, playerId, claimedAt, now);
     },
 
     async getLedger(playerId, limit = 50): Promise<LedgerEntry[]> {
-      // Mirrors Postgres: ORDER BY created_at DESC, id DESC LIMIT n
-      return ledger
-        .filter((entry) => entry.playerId === playerId)
-        .sort((a, b) => (a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)))
-        .slice(0, limit)
-        .map((r) => ({
-          id: r.id,
-          playerId: r.playerId,
-          currency: r.currency,
-          amount: r.amount,
-          balanceAfter: r.balanceAfter,
-          source: r.source,
-          createdAt: r.createdAt,
-        }));
+      return memoryGetLedger(db, playerId, limit);
     },
   };
 }
 
+export function createMemoryWalletRepository(options: MemoryWalletRepositoryOptions = {}): MemoryWalletRepository {
+  return createWalletRepository(options.database ?? createMemoryDatabase(), options.now ?? (() => new Date()));
+}
+
 /** Default process-wide memory wallet store (reset via `resetAllMemoryStores()`). */
-export const memoryWalletRepo: MemoryWalletRepository = createMemoryWalletRepository();
-registerMemoryReset('economy', () => memoryWalletRepo.reset());
+export const memoryWalletRepo: MemoryWalletRepository = createWalletRepository(sharedMemoryDatabase, () => new Date());
+
+export function resetMemoryWalletStores(): void {
+  sharedMemoryDatabase.wallets.clear();
+  sharedMemoryDatabase.currencyLedger.length = 0;
+}

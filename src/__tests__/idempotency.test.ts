@@ -1,4 +1,4 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono, type Context } from 'hono';

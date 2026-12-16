@@ -1,16 +1,14 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Hono } from 'hono';
-import craftingRoutes from '../crafting.routes.js';
-import partsRoutes from '../parts.routes.js';
-import { resetCraftingStores, jsonCraftingRepo } from '../store-crafting.js';
-import { resetPartsStores, jsonPartsRepo } from '../store-parts.js';
-import { resetItemLedger } from '../store-item-ledger.js';
+import { craftingRoutes } from '../modules/crafting/index.js';
+import { partsRoutes, memoryPartsRepo } from '../modules/mecha/index.js';
+import { memoryCraftingRepo } from '../modules/crafting/memory.repository.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
 import { resetAllRepos } from '../provider.js';
-import { jsonAuthRepo, resetAuthStores } from '../store-auth.js';
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
 import { getBalance } from '../shared/wallet.js';
-import { resetWalletStores } from '../store-wallet.js';
 import jwt from 'jsonwebtoken';
 
 function createApp() {
@@ -32,21 +30,11 @@ const auth = () => ({ Authorization: `Bearer ${TEST_TOKEN}`, 'Idempotency-Key': 
 
 beforeEach(async () => {
   vi.useRealTimers();
-  for (const file of ['data-users.json', 'data-sessions.json', 'data-sanctions.json', 'data-profiles.json', 'data-wallets.json', 'data-ledger.json']) {
-    try { require('fs').unlinkSync(require('path').join(process.cwd(), file)); } catch {}
-  }
-  for (const file of ['data-parts.json', 'data-equip.json', 'data-blueprints.json', 'data-crafts.json', 'data-item-ledger.json']) {
-    try { require('fs').unlinkSync(require('path').join(process.cwd(), file)); } catch {}
-  }
   resetAllRepos();
-  resetAuthStores();
-  resetWalletStores();
-  resetPartsStores();
-  resetCraftingStores();
-  resetItemLedger();
+  resetAllMemoryStores();
   const now = new Date().toISOString();
-  await jsonAuthRepo.createUser({ id: 'test-user', email: 'test-user@example.test', nickname: 'test-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
-  await jsonAuthRepo.createWallet({
+  await memoryAuthRepo.createUser({ id: 'test-user', email: 'test-user@example.test', nickname: 'test-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
+  await memoryAuthRepo.createWallet({
     id: 'wallet-test-user', playerId: 'test-user', userId: 'test-user',
     electricity: 0, electricityPerSecond: 1, scrap: 500, balance: 0,
     lastClaimedAt: now, createdAt: now, updatedAt: now,
@@ -92,7 +80,7 @@ describe('제작', () => {
 
   it('제작 시작은 스크랩을 차감하고 같은 키 재시도는 같은 대기열을 반환한다', async () => {
     const app = createApp();
-    await jsonCraftingRepo.grantBlueprint('test-user', 'bp_medium_frame');
+    await memoryCraftingRepo.grantBlueprint('test-user', 'bp_medium_frame');
     const key = crypto.randomUUID();
     const first = await app.request('/crafting/bp_medium_frame/start', {
       method: 'POST',
@@ -113,23 +101,23 @@ describe('제작', () => {
 
   it('제작 시작은 파츠 재료를 소비한다', async () => {
     const app = createApp();
-    await jsonCraftingRepo.grantBlueprint('test-user', 'bp_heavy_frame');
-    await jsonPartsRepo.grantPart('test-user', 'light_frame', 'frame');
+    await memoryCraftingRepo.grantBlueprint('test-user', 'bp_heavy_frame');
+    await memoryPartsRepo.grantPart('test-user', 'light_frame', 'frame');
 
     const response = await app.request('/crafting/bp_heavy_frame/start', {
       method: 'POST',
       headers: auth(),
     });
     expect(response.status).toBe(201);
-    expect(await jsonPartsRepo.hasPart('test-user', 'light_frame')).toBe(false);
+    expect(await memoryPartsRepo.hasPart('test-user', 'light_frame')).toBe(false);
     expect((await getBalance('test-user'))?.scrap).toBe(460);
   });
 
   it('장착 중인 파츠는 재료로 소비되지 않는다', async () => {
     const app = createApp();
-    await jsonCraftingRepo.grantBlueprint('test-user', 'bp_heavy_frame');
-    await jsonPartsRepo.grantPart('test-user', 'light_frame', 'frame');
-    await jsonPartsRepo.equipPart('test-user', 'light_frame', 'frame');
+    await memoryCraftingRepo.grantBlueprint('test-user', 'bp_heavy_frame');
+    await memoryPartsRepo.grantPart('test-user', 'light_frame', 'frame');
+    await memoryPartsRepo.equipPart('test-user', 'light_frame', 'frame');
 
     const response = await app.request('/crafting/bp_heavy_frame/start', {
       method: 'POST',
@@ -137,14 +125,14 @@ describe('제작', () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: 'INSUFFICIENT_MATERIALS' });
-    expect(await jsonPartsRepo.hasPart('test-user', 'light_frame')).toBe(true);
+    expect(await memoryPartsRepo.hasPart('test-user', 'light_frame')).toBe(true);
     expect((await getBalance('test-user'))?.scrap).toBe(500);
   });
 
   it('제작 완료와 파츠 지급은 한 번만 반영된다', async () => {
     vi.useFakeTimers();
     const app = createApp();
-    await jsonCraftingRepo.grantBlueprint('test-user', 'bp_medium_frame');
+    await memoryCraftingRepo.grantBlueprint('test-user', 'bp_medium_frame');
     const start = await app.request('/crafting/bp_medium_frame/start', {
       method: 'POST',
       headers: auth(),
@@ -157,7 +145,7 @@ describe('제작', () => {
       headers: auth(),
     });
     expect(complete.status).toBe(200);
-    expect(await jsonPartsRepo.hasPart('test-user', 'medium_frame')).toBe(true);
+    expect(await memoryPartsRepo.hasPart('test-user', 'medium_frame')).toBe(true);
 
     const retry = await app.request(`/crafting/${craft.id}/complete`, {
       method: 'POST',
@@ -165,7 +153,7 @@ describe('제작', () => {
     });
     expect(retry.status).toBe(409);
     expect(await retry.json()).toMatchObject({ code: 'ALREADY_COMPLETED' });
-    expect((await jsonPartsRepo.getInventory('test-user')).filter((part) => part.partCode === 'medium_frame')).toHaveLength(1);
+    expect((await memoryPartsRepo.getInventory('test-user')).filter((part) => part.partCode === 'medium_frame')).toHaveLength(1);
     vi.useRealTimers();
   });
 

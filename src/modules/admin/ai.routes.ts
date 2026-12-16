@@ -6,6 +6,7 @@ import { enqueueAiRun, getAiRun, hashAiRequest } from '../../ai/runs.js';
 import { AppError } from '../../shared/errors.js';
 import { requirePermission } from '../../shared/jwt-auth.js';
 import { logger, auditLog } from '../../shared/logger.js';
+import { getRepoDriver } from '../../provider.js';
 
 const aiRoutes = new Hono<AppEnv>();
 
@@ -19,7 +20,7 @@ aiRoutes.post('/ai/analyze', requirePermission('admin.users.read'), async (c) =>
   if (!parsed.success) {
     return c.json({ error: '분석 요청 형식이 올바르지 않습니다.', code: 'BAD_REQUEST' }, 400);
   }
-  if (process.env.DB_DRIVER === 'json') {
+  if (getRepoDriver() === 'memory') {
     return c.json({ error: 'AI 분석 큐에는 PostgreSQL 저장소가 필요합니다.', code: 'AI_QUEUE_REQUIRES_POSTGRES' }, 503);
   }
 
@@ -56,7 +57,7 @@ aiRoutes.post('/ai/analyze', requirePermission('admin.users.read'), async (c) =>
 });
 
 aiRoutes.get('/ai/runs/:id', requirePermission('admin.users.read'), async (c) => {
-  if (process.env.DB_DRIVER === 'json') {
+  if (getRepoDriver() === 'memory') {
     return c.json({ error: 'AI 분석 큐에는 PostgreSQL 저장소가 필요합니다.', code: 'AI_QUEUE_REQUIRES_POSTGRES' }, 503);
   }
   const targetUserId = c.req.query('targetUserId') || '';

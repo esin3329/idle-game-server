@@ -1,25 +1,18 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono } from 'hono';
-import routes from '../routes.js';
-import authRoutes from '../auth.routes.js';
-import adminRoutes from '../admin.routes.js';
-import partsRoutes from '../parts.routes.js';
-import craftingRoutes from '../crafting.routes.js';
-import battleRoutes from '../battle.routes.js';
-import mechaRoutes from '../mecha.routes.js';
+import { playerRoutes as routes } from '../modules/player/index.js';
+import { authRoutes } from '../modules/auth/index.js';
+import { adminRoutes } from '../modules/admin/index.js';
+import { partsRoutes, mechaRoutes } from '../modules/mecha/index.js';
+import { craftingRoutes } from '../modules/crafting/index.js';
+import { battleRoutes } from '../modules/battle/index.js';
 import { resetAllRepos } from '../provider.js';
-import { resetPartsStores } from '../store-parts.js';
-import { resetCraftingStores } from '../store-crafting.js';
-import { resetResearchStores } from '../store-research.js';
-import { resetItemLedger } from '../store-item-ledger.js';
-import { resetBattleStores } from '../store-battle.js';
-import { resetWalletStores } from '../store-wallet.js';
-import { resetAdminStores } from '../store-admin.js';
-import { resetAuthStores } from '../store-auth.js';
-import { jsonAuthRepo } from '../store-auth.js';
-import { jsonPartsRepo, jsonMechaConfigRepo } from '../store-parts.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
+import { memoryPartsRepo, memoryMechaConfigRepo } from '../modules/mecha/memory.repository.js';
+import { memoryBattleRepo } from '../modules/battle/memory.repository.js';
 import { createHash } from 'node:crypto';
 import { refreshTokens } from '../shared/auth-service.js';
 import jwt from 'jsonwebtoken';
@@ -35,7 +28,7 @@ const userAuth = () => ({ Authorization: `Bearer ${USER_TOKEN}` });
 
 async function createTestWallet(playerId: string) {
   const now = new Date().toISOString();
-  await jsonAuthRepo.createWallet({
+  await memoryAuthRepo.createWallet({
     id: `wallet-${playerId}`, playerId, userId: playerId,
     electricity: 0, electricityPerSecond: 1, scrap: 0, balance: 0,
     lastClaimedAt: now, createdAt: now, updatedAt: now,
@@ -84,22 +77,12 @@ function createApp() {
 
 
 beforeEach(async () => {
-  process.env.DB_DRIVER = 'json';
-  for (const file of ['data-wallets.json', 'data-ledger.json', 'data-parts.json', 'data-equip.json', 'data-configs.json', 'data-research.json', 'data-item-ledger.json', 'data-blueprints.json', 'data-crafts.json', 'data-battles.json', 'data-battle-events.json', 'data-battle-results.json', 'data-users.json', 'data-sessions.json', 'data-sanctions.json', 'data-profiles.json', 'data-admin-grants.json']) {
-    try { require('fs').unlinkSync(require('path').join(process.cwd(), file)); } catch {}
-  }
-  resetAuthStores();
+  process.env.DB_DRIVER = 'memory';
   resetAllRepos();
-  resetPartsStores();
-  resetCraftingStores();
-  resetResearchStores();
-  resetItemLedger();
-  resetBattleStores();
-  resetWalletStores();
-  resetAdminStores();
+  resetAllMemoryStores();
   const now = new Date().toISOString();
   for (const [id, role] of [['admin-user', 'admin'], ['normal-user', 'user'], ['user1', 'user'], ['user2', 'user']]) {
-    await jsonAuthRepo.createUser({ id, email: `${id}@example.test`, nickname: id, passwordHash: '', status: 'active', role, createdAt: now, updatedAt: now });
+    await memoryAuthRepo.createUser({ id, email: `${id}@example.test`, nickname: id, passwordHash: '', status: 'active', role, createdAt: now, updatedAt: now });
   }
 });
 
@@ -143,9 +126,9 @@ describe('권한 우회 방지', () => {
   });
 
   it('비활성화된 계정은 기존 access token으로 보호 API를 사용할 수 없다', async () => {
-    const user = await jsonAuthRepo.findUserById('normal-user');
+    const user = await memoryAuthRepo.findUserById('normal-user');
     if (!user) throw new Error('test user missing');
-    await jsonAuthRepo.createUser({ ...user, status: 'suspended' });
+    await memoryAuthRepo.createUser({ ...user, status: 'suspended' });
 
     const app = createApp();
     const response = await app.request('/api/parts/my', { headers: userAuth() });
@@ -155,21 +138,21 @@ describe('권한 우회 방지', () => {
 
   it('비활성화된 계정은 기존 refresh token을 갱신할 수 없다', async () => {
     const now = new Date();
-    const user = await jsonAuthRepo.findUserById('normal-user');
+    const user = await memoryAuthRepo.findUserById('normal-user');
     if (!user) throw new Error('test user missing');
     const refreshToken = jwt.sign(
       { sub: user.id, type: 'refresh', jti: crypto.randomUUID() },
       process.env.JWT_REFRESH_SECRET || 'dev-secret-change-in-production',
       { expiresIn: '1h' },
     );
-    await jsonAuthRepo.createSession({
+    await memoryAuthRepo.createSession({
       id: crypto.randomUUID(),
       userId: user.id,
       tokenHash: createHash('sha256').update(refreshToken).digest('hex'),
       expiresAt: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
       createdAt: now.toISOString(),
     });
-    await jsonAuthRepo.createUser({ ...user, status: 'suspended' });
+    await memoryAuthRepo.createUser({ ...user, status: 'suspended' });
 
     await expect(refreshTokens(refreshToken)).rejects.toMatchObject({
       status: 403,
@@ -216,7 +199,7 @@ describe('권한 우회 방지', () => {
   it('다른 사용자의 /api/parts/my 접근 → 본인 데이터만 반환', async () => {
     const app = createApp();
     const token2 = jwt.sign({ sub: 'user2', type: 'access' }, 'dev-secret-change-in-production', { expiresIn: '1h' });
-    await jsonPartsRepo.grantPart('user1', 'light_frame', 'frame');
+    await memoryPartsRepo.grantPart('user1', 'light_frame', 'frame');
 
     const res2 = await app.request('/api/parts/my', { headers: { Authorization: `Bearer ${token2}` } });
     const body2 = await res2.json();
@@ -224,7 +207,7 @@ describe('권한 우회 방지', () => {
   });
   it('타인의 메카 설정은 ID로 수정할 수 없다', async () => {
     const app = createApp();
-    const config = await jsonMechaConfigRepo.createConfig(
+    const config = await memoryMechaConfigRepo.createConfig(
       'user1', 'owner config', 'light_frame', 'shotgun', 'assault_core', 'shield_module',
     );
     const token2 = jwt.sign({ sub: 'user2', type: 'access' }, 'dev-secret-change-in-production', { expiresIn: '1h' });
@@ -234,7 +217,7 @@ describe('권한 우회 방지', () => {
       body: JSON.stringify({ name: 'stolen config' }),
     });
     expect(response.status).toBe(404);
-    expect((await jsonMechaConfigRepo.getConfigs('user1'))[0].name).toBe('owner config');
+    expect((await memoryMechaConfigRepo.getConfigs('user1'))[0].name).toBe('owner config');
   });
 
   it('타인 플레이어 claim은 403', async () => {
@@ -416,10 +399,9 @@ describe('중복 지급 방지', () => {
   // 13. 전투 세션 중복 종료 방지 (unit test)
   it('이미 종료된 세션 다시 종료 → 409 SESSION_NOT_ACTIVE', async () => {
     const { endBattleSession } = await import('../shared/battle-session.js');
-    const { jsonBattleRepo } = await import('../store-battle.js');
 
     // 가짜 세션 생성 (completed 상태)
-    await jsonBattleRepo.createSession({
+    await memoryBattleRepo.createSession({
       id: 'finished-session', playerId: 'p1', userId: 'p1',
       stageId: 'stage_01_ruins', status: 'completed',
       contentVersion: '1.0.0',

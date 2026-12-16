@@ -21,7 +21,7 @@ let authorization: string;
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(now);
-  vi.stubEnv('DB_DRIVER', 'json');
+  vi.stubEnv('DB_DRIVER', 'memory');
   vi.stubEnv('AUTH_PROVIDER', 'local');
   vi.spyOn(provider, 'getBattleRepo').mockResolvedValue(repo);
   const auth = await provider.getAuthRepo();

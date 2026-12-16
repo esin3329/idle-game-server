@@ -3,7 +3,7 @@
 [![CI](https://github.com/esin3329/idle-game-server/actions/workflows/ci.yml/badge.svg)](https://github.com/esin3329/idle-game-server/actions/workflows/ci.yml)
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-brightgreen)
 
-Hono와 TypeScript로 만든 방치형 메카 게임 서버입니다. 인증, 재화, 스테이지, 전투 세션, 장비·연구·제작, 운영자 API를 구현하며 **Cloudflare Workers + Supabase(PostgreSQL)**(+ 로컬/테스트용 JSON 저장소) 구조로 동작합니다.
+Hono와 TypeScript로 만든 방치형 메카 게임 서버입니다. 인증, 재화, 스테이지, 전투 세션, 장비·연구·제작, 운영자 API를 구현하며 **Cloudflare Workers + Supabase(PostgreSQL)**(+ 로컬/테스트용 공유 인메모리 백엔드) 구조로 동작합니다.
 
 - 저장소: [GitHub](https://github.com/esin3329/idle-game-server)
 - Unity 클라이언트: [unity/README.md](./unity/README.md)
@@ -13,7 +13,7 @@ Hono와 TypeScript로 만든 방치형 메카 게임 서버입니다. 인증, �
 
 **2026-11-27 기준 저장소와 문서에 기록된 상태입니다.**
 
-- 백엔드는 **Supabase(PostgreSQL) + JSON(개발/테스트)** 단일 구조로 정리되었습니다(기존 MySQL·Docker 경로 제거 완료).
+- 백엔드는 **Supabase(PostgreSQL) + 공유 인메모리(개발/테스트)** 구조로 정리되었습니다(기존 MySQL·Docker·JSON 파일 저장소 경로 제거 완료). 인메모리 백엔드는 파일에 저장하지 않으므로 프로세스를 재시작하면 데이터가 사라집니다.
 - Cloudflare Worker(`https://idle-game-server.qlqlf2226.workers.dev`)가 Hyperdrive를 통해 Supabase PostgreSQL과 연결되고, Unity 클라이언트 기본 API 주소도 해당 Worker로 전환되었습니다.
 - Unity 클라이언트는 로그인 후 기지·스테이지 목록·실제 탄막/서바이버 전투(`BattleRun.cs`, `ClientBattle.cs`)·5초 주기 `progress` 동기화 및 `finish` 보상 수령까지 연결했습니다. 기지에서 메타 화면 네 개(격납고 `ShowHangar`, 제작소 `ShowWorkshop`, 연구소 `ShowResearch`, 랭킹 `ShowRankings`)로 들어갈 수 있습니다. 서버가 반영하는 연구는 16개(전기 생산, 방치 보상, 생산 업그레이드 비용 할인, 전투 스탯, 전투 스크랩 보상)이고 그 외는 저장만 되는 프리뷰입니다. 장착 파츠와 연구 효과는 새 전투 세션의 `statSnapshot`·`loadoutSnapshot`·`researchSnapshot`에만 들어가며, 진행 중 세션은 바뀌지 않습니다. 인배틀 레벨업은 `upgrades/offer`·`upgrades/select` 3택이고, 구 서버가 offer에 `404`(`ROUTE_NOT_FOUND`)를 주면 모달 없이 전투를 계속합니다. 다만 회원가입 전체 흐름, Cloudflare 실서버 완주, Android 빌드 및 기기 실행, 최종 운영 전환 데이터 동기화는 아직 검증되지 않았습니다.
 
@@ -55,16 +55,16 @@ Client
 
 ## 재화 정합성과 멱등성
 
-재화 잔액과 변동 내역을 지갑 테이블과 재화 원장에 함께 기록합니다. PostgreSQL 지갑 경로([src/db/postgres-wallet.repository.ts](./src/db/postgres-wallet.repository.ts))는 DB 트랜잭션 안에서 재요청 키를 확인하고, 동일 키 요청을 잠근 뒤 잔액 변경과 원장 기록을 처리합니다. 또한 [`src/shared/postgres-request.ts`](./src/shared/postgres-request.ts)가 비-GET 요청을 단일 트랜잭션 및 `pg_advisory_xact_lock`으로 직렬화합니다.
+재화 잔액과 변동 내역을 지갑 테이블과 재화 원장에 함께 기록합니다. PostgreSQL 지갑 경로([src/modules/economy/postgres.repository.ts](./src/modules/economy/postgres.repository.ts))는 DB 트랜잭션 안에서 재요청 키를 확인하고, 동일 키 요청을 잠근 뒤 잔액 변경과 원장 기록을 처리합니다. 인메모리 백엔드도 [src/core/memory/wallet.ts](./src/core/memory/wallet.ts)의 공유 지갑·원장 테이블로 같은 잠금·멱등성 규칙을 적용합니다.
 
 ## 구성과 저장소 경로
 
 | 경로 | 용도와 상태 |
 |---|---|
 | PostgreSQL (Supabase) | 운영·Worker 대상 저장소. `DB_DRIVER=postgres`와 Hyperdrive 또는 `DATABASE_URL`을 사용합니다. |
-| JSON | 로컬 개발·Vitest 단위 테스트용 저장소입니다(`DB_DRIVER=json`). 운영 데이터 저장소로 사용하지 않습니다. |
+| 인메모리 | 로컬 개발·Vitest용 공유 인메모리 저장소입니다(`DB_DRIVER=memory`). 모듈 간에 지갑·원장·파츠·연구·제작·전투·인증·관리자 데이터를 함께 사용하며, 프로세스 종료 시 사라집니다. `DB_DRIVER=json`은 같은 백엔드로 동작하는 폐기 예정 별칭이며 첫 사용 시 경고를 한 번 출력합니다. 운영 데이터 저장소로 사용하지 않습니다. |
 
-PostgreSQL 스키마는 [src/db/postgres-schema.ts](./src/db/postgres-schema.ts), SQL 마이그레이션은 [supabase/migrations/](./supabase/migrations/)에 있습니다.
+PostgreSQL 스키마는 [src/db/postgres-schema.ts](./src/db/postgres-schema.ts), SQL 마이그레이션은 [supabase/migrations/](./supabase/migrations/)에 있습니다. 인메모리 테이블 정의는 [src/core/memory/database.ts](./src/core/memory/database.ts)에 있습니다.
 
 ## 로컬 실행
 
@@ -82,7 +82,7 @@ npm run db:migrate
 npm run dev:cloudflare
 ~~~
 
-`db:migrate`는 `DATABASE_URL`이 가리키는 PostgreSQL 데이터베이스에 마이그레이션을 적용합니다. 로컬 Node 개발 서버만 실행할 때는 `.env.example`을 참고해 `npm run dev`를 사용할 수 있습니다.
+`db:migrate`는 `DATABASE_URL`이 가리키는 PostgreSQL 데이터베이스에 마이그레이션을 적용합니다. 로컬 Node 개발 서버만 실행할 때는 `.env.example`을 참고해 `npm run dev`를 사용할 수 있습니다. 기본값인 인메모리 백엔드는 재시작 시 데이터가 초기화되므로, 로컬에서도 영속 데이터가 필요하면 PostgreSQL(`DB_DRIVER=postgres`, `DATABASE_URL`)을 사용합니다.
 
 ## 관리자 페이지
 

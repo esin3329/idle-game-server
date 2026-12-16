@@ -1,41 +1,48 @@
 /**
- * In-memory 연구 저장소 (서비스 단위 테스트용 순수 구현)
+ * Pure in-memory Research repository backed by the shared memory database.
+ *
+ * Costs are charged through the shared wallet/ledger with the same idempotency keys
+ * and refunds as the PostgreSQL adapter.
  */
 import type { ResearchRepository } from '../../core/ports/research.port.js';
 import type { PlayerResearch } from '../../types.js';
-import { registerMemoryReset } from '../../core/testing/memory-registry.js';
 import { AppError } from '../../shared/errors.js';
-import { researchLedgerKey } from '../../shared/research-ledger.js';
-import { applyResearchCost, planResearchLevelUp, requireResearchNode } from './service.js';
+import { researchLedgerKey, researchRefundKey } from '../../shared/research-ledger.js';
+import { sharedMemoryDatabase } from '../../core/memory/database.js';
+import { ensureMemoryWallet, findWalletRecord, memoryAdjustBalance } from '../../core/memory/wallet.js';
+import { createKeyedLock } from '../../core/memory/locks.js';
+import { planResearchLevelUp, requireResearchNode } from './service.js';
 import type { ResearchWalletBalances } from './schemas.js';
 
-const records = new Map<string, PlayerResearch[]>();
-const wallets = new Map<string, ResearchWalletBalances>();
-const ledgerKeys = new Set<string>();
+const withLock = createKeyedLock();
 
 export function resetMemoryResearchStores(): void {
-  records.clear();
-  wallets.clear();
-  ledgerKeys.clear();
+  sharedMemoryDatabase.research.clear();
 }
-registerMemoryReset('research', resetMemoryResearchStores);
 
 export function setMemoryResearchWallet(playerId: string, wallet: ResearchWalletBalances): void {
-  wallets.set(playerId, { ...wallet });
+  const existing = findWalletRecord(sharedMemoryDatabase, playerId);
+  if (existing) {
+    existing.electricity = wallet.electricity;
+    existing.balance = wallet.electricity;
+    existing.scrap = wallet.scrap;
+    existing.updatedAt = new Date().toISOString();
+    return;
+  }
+  ensureMemoryWallet(sharedMemoryDatabase, playerId, {
+    electricity: wallet.electricity,
+    electricityPerSecond: 1,
+    scrap: wallet.scrap,
+  });
 }
 
 export function getMemoryResearchWallet(playerId: string): ResearchWalletBalances | null {
-  const wallet = wallets.get(playerId);
-  return wallet ? { ...wallet } : null;
+  const wallet = findWalletRecord(sharedMemoryDatabase, playerId);
+  return wallet ? { electricity: wallet.electricity, scrap: wallet.scrap } : null;
 }
 
 function recordsOf(playerId: string): PlayerResearch[] {
-  let list = records.get(playerId);
-  if (!list) {
-    list = [];
-    records.set(playerId, list);
-  }
-  return list;
+  return [...sharedMemoryDatabase.research.values()].filter((record) => record.playerId === playerId);
 }
 
 export const memoryResearchRepo: ResearchRepository = {
@@ -44,39 +51,73 @@ export const memoryResearchRepo: ResearchRepository = {
   },
 
   async get(playerId, code) {
-    const record = recordsOf(playerId).find((item) => item.code === code);
-    return record ? { ...record } : null;
+    const record = sharedMemoryDatabase.research.values();
+    for (const item of record) {
+      if (item.playerId === playerId && item.code === code) return { ...item };
+    }
+    return null;
   },
 
   async levelUp(playerId, code, requestKey) {
-    const node = requireResearchNode(code);
-    const wallet = wallets.get(playerId);
-    if (!wallet) throw new AppError('지갑을 찾을 수 없습니다.', 404, 'WALLET_NOT_FOUND');
-    const list = recordsOf(playerId);
-    const plan = planResearchLevelUp(node, list);
-    const keys = plan.currencies.map((currency) => researchLedgerKey(playerId, requestKey, code, currency));
-    if (keys.some((key) => ledgerKeys.has(key))) {
-      throw new AppError('연구 비용 요청이 이미 처리되었습니다.', 409, 'IDEMPOTENCY_CONFLICT');
-    }
-    const nextWallet = applyResearchCost(wallet, plan);
+    return withLock(`${playerId}\0${code}`, async () => {
+      const node = requireResearchNode(code);
+      const list = recordsOf(playerId);
+      const plan = planResearchLevelUp(node, list);
+      const wallet = findWalletRecord(sharedMemoryDatabase, playerId);
+      if (!wallet) throw new AppError('지갑을 찾을 수 없습니다.', 404, 'WALLET_NOT_FOUND');
 
-    // All validation passed: commit atomically.
-    wallets.set(playerId, nextWallet);
-    for (const key of keys) ledgerKeys.add(key);
-    const now = new Date().toISOString();
-    let record = list.find((item) => item.code === code);
-    if (record) {
-      record.level = plan.nextLevel;
-      record.completed = plan.completed;
-      record.updatedAt = now;
-    } else {
-      record = { id: crypto.randomUUID(), playerId, code, level: plan.nextLevel, completed: plan.completed, createdAt: now, updatedAt: now };
-      list.push(record);
-    }
-    return { research: { ...record }, cost: plan.cost };
+      const charged: Array<{ currency: 'electricity' | 'scrap'; amount: number; key: string }> = [];
+      const nextLevel = plan.nextLevel;
+      try {
+        for (const currency of plan.currencies) {
+          const amount = plan.cost[currency]!;
+          const key = researchLedgerKey(playerId, requestKey, code, currency);
+          const adjusted = memoryAdjustBalance(sharedMemoryDatabase, {
+            playerId, amount: -amount, source: 'research', idempotencyKey: key, currency,
+            reason: `${node.name} Lv.${nextLevel}`, referenceType: 'research', referenceId: code,
+          });
+          if (!adjusted.success) throw new AppError('연구 비용 요청이 이미 처리되었습니다.', 409, 'IDEMPOTENCY_CONFLICT');
+          charged.push({ currency, amount, key });
+        }
+      } catch (error) {
+        for (const debit of charged.reverse()) {
+          memoryAdjustBalance(sharedMemoryDatabase, {
+            playerId,
+            amount: debit.amount,
+            source: 'research_refund',
+            idempotencyKey: researchRefundKey(debit.key),
+            currency: debit.currency,
+            reason: `${node.name} Lv.${nextLevel} rollback`,
+            referenceType: 'research',
+            referenceId: code,
+          });
+        }
+        throw error;
+      }
+
+      const now = new Date().toISOString();
+      const existing = [...sharedMemoryDatabase.research.values()]
+        .find((item) => item.playerId === playerId && item.code === code);
+      const updated: PlayerResearch = existing
+        ? {
+            ...existing,
+            level: nextLevel,
+            completed: nextLevel >= node.maxLevel ? 1 : 0,
+            updatedAt: now,
+          }
+        : {
+            id: crypto.randomUUID(), playerId, code, level: nextLevel,
+            completed: nextLevel >= node.maxLevel ? 1 : 0,
+            createdAt: now, updatedAt: now,
+          };
+      sharedMemoryDatabase.research.set(updated.id, updated);
+      return { research: { ...updated }, cost: plan.cost };
+    });
   },
 
   async reset(playerId) {
-    records.delete(playerId);
+    for (const [id, record] of sharedMemoryDatabase.research) {
+      if (record.playerId === playerId) sharedMemoryDatabase.research.delete(id);
+    }
   },
 };

@@ -1,10 +1,10 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono } from 'hono';
-import stagesRoutes from '../stages.routes.js';
-import upgradesRoutes from '../upgrades.routes.js';
-import { resetBattleStores } from '../store-battle.js';
+import { stagesRoutes } from '../modules/stages/index.js';
+import { upgradesRoutes } from '../modules/battle/index.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
 import { resetAllRepos } from '../provider.js';
 import { ALL_UPGRADES, UPGRADE_GROUPS } from '../data/upgrades.js';
 
@@ -24,7 +24,7 @@ function createApp() {
 
 beforeEach(() => {
   resetAllRepos();
-  resetBattleStores();
+  resetAllMemoryStores();
 });
 
 describe('스테이지', () => {

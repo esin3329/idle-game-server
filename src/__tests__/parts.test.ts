@@ -1,16 +1,11 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono } from 'hono';
-import partsRoutes from '../parts.routes.js';
-import mechaRoutes from '../mecha.routes.js';
-import { resetPartsStores } from '../store-parts.js';
-import { resetCraftingStores } from '../store-crafting.js';
-import { resetResearchStores } from '../store-research.js';
-import { resetItemLedger } from '../store-item-ledger.js';
+import { partsRoutes, mechaRoutes, memoryPartsRepo } from '../modules/mecha/index.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
 import { resetAllRepos } from '../provider.js';
-import { jsonPartsRepo } from '../store-parts.js';
-import { jsonAuthRepo, resetAuthStores } from '../store-auth.js';
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
 import jwt from 'jsonwebtoken';
 
 function createApp() {
@@ -31,24 +26,10 @@ const TEST_TOKEN = jwt.sign({ sub: 'test-user', type: 'access' }, 'dev-secret-ch
 const auth = () => ({ Authorization: `Bearer ${TEST_TOKEN}` });
 
 beforeEach(async () => {
-  for (const file of ['data-users.json', 'data-sessions.json', 'data-sanctions.json', 'data-profiles.json', 'data-wallets.json']) {
-    try { require('fs').unlinkSync(require('path').join(process.cwd(), file)); } catch {}
-  }
-  try { require('fs').unlinkSync(require('path').join(process.cwd(), 'data-parts.json')); } catch {}
-  try { require('fs').unlinkSync(require('path').join(process.cwd(), 'data-equip.json')); } catch {}
-  try { require('fs').unlinkSync(require('path').join(process.cwd(), 'data-configs.json')); } catch {}
-  try { require('fs').unlinkSync(require('path').join(process.cwd(), 'data-research.json')); } catch {}
-  try { require('fs').unlinkSync(require('path').join(process.cwd(), 'data-item-ledger.json')); } catch {}
-  try { require('fs').unlinkSync(require('path').join(process.cwd(), 'data-blueprints.json')); } catch {}
-  try { require('fs').unlinkSync(require('path').join(process.cwd(), 'data-crafts.json')); } catch {}
   resetAllRepos();
-  resetAuthStores();
-  resetPartsStores();
-  resetCraftingStores();
-  resetResearchStores();
-  resetItemLedger();
+  resetAllMemoryStores();
   const now = new Date().toISOString();
-  await jsonAuthRepo.createUser({ id: 'test-user', email: 'test-user@example.test', nickname: 'test-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
+  await memoryAuthRepo.createUser({ id: 'test-user', email: 'test-user@example.test', nickname: 'test-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
 });
 
 describe('파츠 카탈로그', () => {
@@ -102,7 +83,7 @@ describe('파츠 인벤토리', () => {
 
   it('POST /parts/equip → 장착 후 equipped 반영', async () => {
     const app = createApp();
-    await jsonPartsRepo.grantPart('test-user', 'shotgun', 'weapon');
+    await memoryPartsRepo.grantPart('test-user', 'shotgun', 'weapon');
     const res = await app.request('/parts/equip', {
       method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
       body: JSON.stringify({ partCode: 'shotgun' }),

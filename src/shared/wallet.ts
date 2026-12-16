@@ -4,7 +4,7 @@
  * getWalletRepo()로 PostgreSQL/JSON 저장소를 자동 선택해 economy 모듈 서비스에 위임한다.
  */
 import { getWalletRepo, getWalletRepoMode } from '../provider.js';
-import type { BalanceResult, LedgerEntry } from '../repository.js';
+import type { BalanceResult, LedgerEntry } from '../core/ports/economy.port.js';
 import { createEconomyService, type EconomyService } from '../modules/economy/service.js';
 
 async function economy(): Promise<EconomyService> {
