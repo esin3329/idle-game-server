@@ -165,13 +165,18 @@ export function createMemoryBattleRepository(storage?: BattlePersistence) {
 
     runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
       const run = async () => {
-        const snapshot = structuredClone(state());
+        // Snapshot only what reward commits write. Events, stats and security events written by
+        // concurrent requests (outside this queue) must survive a rollback of this transaction.
+        const live = state();
+        const snapshot = structuredClone({
+          sessions: live.sessions, results: live.results, records: live.records,
+          progress: live.progress, wallets: live.wallets, ledger: live.ledger,
+        });
         try {
           return await fn();
         } catch (err) {
-          current = snapshot;
+          current = { ...state(), ...snapshot };
           saveSessions();
-          storage?.saveEvents(snapshot.events);
           storage?.saveResults([...snapshot.results.values()]);
           throw err;
         }

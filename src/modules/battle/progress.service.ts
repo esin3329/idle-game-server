@@ -93,6 +93,6 @@ export async function getBattleSession(sessionId: string, userId: string): Promi
     sessionSeed: session.sessionSeed || '',
     contentVersion: session.contentVersion || P.CONTENT_VERSION,
     startTime: session.startTime instanceof Date ? session.startTime.toISOString() : session.startTime,
-    expiresAt: session.expiresAt instanceof Date ? session.expiresAt.toISOString() : session.expiresAt ?? '',
+    expiresAt: session.expiresAt instanceof Date ? session.expiresAt.toISOString() : (session.expiresAt ?? null) as string,
   };
 }
