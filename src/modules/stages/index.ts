@@ -1,1 +1,1 @@
-export { default as stagesRoutes } from '../../stages.routes.js';
+export { default as stagesRoutes } from './routes.js';
