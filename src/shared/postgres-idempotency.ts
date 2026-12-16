@@ -17,6 +17,10 @@ export async function postgresIdempotency(c: IdempotencyContext, next: Next, key
 
   const execute = async () => {
     const db = getDb();
+    // Serialize all guarded writes of one principal (as the removed request-wide middleware did) so
+    // concurrent requests with different keys cannot both act on the same stale read (e.g. double-paid upgrades).
+    // Lock order is always principal -> key, so the two locks cannot deadlock.
+    await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'request:' + principal}, 0))`);
     await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'idempotency:' + scopedKey}, 0))`);
     const cached = await db.execute<{ request_hash: string; status: number; response_body: string }>(sql`
       SELECT request_hash, status, response_body FROM game.request_idempotency
