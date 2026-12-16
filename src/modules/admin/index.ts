@@ -1,1 +1,1 @@
-export { default as adminRoutes } from '../../admin.routes.js';
+export { default as adminRoutes, resolveAdminCorsOrigins } from './routes.js';
