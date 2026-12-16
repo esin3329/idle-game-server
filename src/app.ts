@@ -1,19 +1,17 @@
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
-import { postgresRequestTransaction } from './shared/postgres-request.js';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { bodyLimit } from 'hono/body-limit';
-import routes from './routes.js';
-import authRoutes from './auth.routes.js';
-import battleRoutes from './battle.routes.js';
-import stagesRoutes from './stages.routes.js';
-import partsRoutes from './parts.routes.js';
-import mechaRoutes from './mecha.routes.js';
-import researchRoutes from './research.routes.js';
-import craftingRoutes from './crafting.routes.js';
-import upgradesRoutes from './upgrades.routes.js';
-import adminRoutes from './admin.routes.js';
+import { playerRoutes } from './modules/player/index.js';
+import { authRoutes } from './modules/auth/index.js';
+import { stagesRoutes } from './modules/stages/index.js';
+import { battleRoutes, upgradesRoutes } from './modules/battle/index.js';
+import { partsRoutes, mechaRoutes } from './modules/mecha/index.js';
+import { researchRoutes } from './modules/research/index.js';
+import { craftingRoutes } from './modules/crafting/index.js';
+import { adminRoutes } from './modules/admin/index.js';
+import { resolveAdminCorsOrigins } from './modules/admin/routes.js';
 import { AppError } from './shared/errors.js';
 import { logger } from './shared/logger.js';
 import { operatorAuth } from './shared/jwt-auth.js';
@@ -68,15 +66,21 @@ app.use('*', async (c, next) => {
 
 app.use('*', secureHeaders());
 
+const appCorsOrigins = process.env.CORS_ORIGIN?.split(',') || ['http://localhost:5173'];
+const ADMIN_PATH = /^\/(?:api\/)?admin(?:\/|$)/;
+
 app.use('*', cors({
-  origin: process.env.CORS_ORIGIN?.split(',') || ['http://localhost:5173'],
+  // Preflights are answered here and never reach the admin router, so admin paths must use the admin origin list.
+  origin: (origin, c) => {
+    const allowed = ADMIN_PATH.test(c.req.path) ? resolveAdminCorsOrigins() : appCorsOrigins;
+    return allowed.includes(origin) ? origin : null;
+  },
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
   maxAge: 86400,
 }));
 
 app.use('*', bodyLimit({ maxSize: 50 * 1024 }));
-app.use('*', postgresRequestTransaction);
 
 // ─── 에러 처리 ─────────────────────────────────────
 
@@ -155,7 +159,7 @@ app.get('/ready', async (c) => {
 app.get('/metrics', operatorAuth, (c) => c.json(getMetrics()));
 
 const api = new Hono();
-api.route('/', routes);
+api.route('/', playerRoutes);
 api.route('/', authRoutes);
 api.route('/', stagesRoutes);
 api.route('/', battleRoutes);

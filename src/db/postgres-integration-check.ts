@@ -87,6 +87,16 @@ try {
   assert.equal(new Set(claimBodies).size, 1);
   const claimed = JSON.parse(claimBodies[0]) as { claimed: number };
   assert.ok(claimed.claimed >= 10 && claimed.claimed <= 15);
+  // Concurrent upgrades with different keys must serialize per user: each success adds exactly one EPS level.
+  const epsBefore = await client.query<{ eps: string; electricity: string }>('SELECT electricity_per_second AS eps, electricity FROM game.wallet_balances WHERE player_id=$1', [registered.playerId]);
+  await client.query('UPDATE game.wallet_balances SET electricity=1000000000 WHERE player_id=$1', [registered.playerId]);
+  const upgrades = await Promise.all(Array.from({ length: 2 }, () => request('/api/players/' + registered.playerId + '/upgrade', 'POST', {}, token)));
+  const upgraded = upgrades.filter((response) => response.status === 200).length;
+  assert.ok(upgraded >= 1, 'at least one concurrent upgrade succeeds');
+  const epsAfter = await client.query<{ eps: string }>('SELECT electricity_per_second AS eps FROM game.wallet_balances WHERE player_id=$1', [registered.playerId]);
+  assert.equal(Number(epsAfter.rows[0].eps), Number(epsBefore.rows[0].eps) + upgraded);
+  await client.query('UPDATE game.wallet_balances SET electricity=$2, electricity_per_second=$3 WHERE player_id=$1',
+    [registered.playerId, epsBefore.rows[0].electricity, epsBefore.rows[0].eps]);
   const craftId = randomUUID();
   await client.query("INSERT INTO game.crafting_queue (id,player_id,result_code,materials,started_at,completes_at,completed,created_at) VALUES ($1,$2,'medium_frame','{}',NOW()-INTERVAL '1 minute',NOW()-INTERVAL '1 second',0,NOW())", [craftId, registered.playerId]);
   const completion = await request('/api/crafting/' + craftId + '/complete', 'POST', {}, token);
