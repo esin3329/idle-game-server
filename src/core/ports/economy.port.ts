@@ -50,3 +50,6 @@ export interface WalletRepository {
   updateLastClaimedAt(playerId: string, claimedAt: string): Promise<void>;
   getLedger(playerId: string, limit?: number): Promise<LedgerEntry[]>;
 }
+
+/** Runs `fn` atomically (Postgres: `withTransaction`; JSON/memory: direct call). */
+export type TransactionRunner = <T>(fn: () => Promise<T>) => Promise<T>;
