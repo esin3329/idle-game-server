@@ -1,7 +1,11 @@
 import type { Context, Next } from 'hono';
 import jwt from 'jsonwebtoken';
+import { authContext, loadPostgresAuth } from '../core/http/auth.js';
+import type { AuthContext } from '../core/http/auth.js';
+import { getAuthRepo } from '../provider.js';
 import { AppError } from './errors.js';
-import { activeGameUser, usesSupabaseAuth, verifySupabaseAccess } from './supabase-auth.js';
+import { assertPlayerOwnership } from './player-identity.js';
+import { activeGameUser, usesSupabaseAuth, verifySupabaseUserId } from './supabase-auth.js';
 
 function jwtSecret(name: string): string {
   return process.env[name] || 'dev-secret-change-in-production';
@@ -26,37 +30,7 @@ function isValidPayload(payload: unknown): payload is JwtPayload {
     && p.type === 'access';
 }
 
-/**
- * JWT Bearer 인증 미들웨어
- * Authorization: Bearer <access_token>
- *
- * 검증: 서명, 만료시간, type=access, 필수 claim 존재
- */
-/**
- * 운영자 인증 미들웨어
- * JWT access token + role ∈ {'operator', 'admin'} + status='active' 검증
- * 일반 사용자 토큰은 운영 API에 접근할 수 없다.
- */
-export async function operatorAuth(c: Context<{ Variables: { userId: string; role: string } }>, next: Next) {
-  const authHeader = c.req.header('Authorization');
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new AppError('인증이 필요합니다.', 401, 'UNAUTHORIZED');
-  }
-
-  const token = authHeader.slice(7);
-  if (usesSupabaseAuth()) {
-    const user = await verifySupabaseAccess(token);
-    await activeGameUser(user.id);
-    if (!['operator', 'admin', 'administrator'].includes(user.role)) {
-      throw new AppError('운영자 권한이 필요합니다.', 403, 'FORBIDDEN');
-    }
-    c.set('userId', user.id);
-    c.set('role', user.role);
-    await next();
-    return;
-  }
-
+function verifyLocalUserId(token: string): string {
   let payload: unknown;
   try {
     payload = jwt.verify(token, jwtSecret('JWT_ACCESS_SECRET'), { complete: false });
@@ -74,15 +48,47 @@ export async function operatorAuth(c: Context<{ Variables: { userId: string; rol
     throw new AppError('유효하지 않은 토큰 형식입니다.', 401, 'INVALID_TOKEN');
   }
 
-  const p = payload as JwtPayload;
-  const currentUser = await activeGameUser(p.sub);
-  if (!['operator', 'admin', 'administrator'].includes(currentUser.role)) {
+  return payload.sub;
+}
+
+async function authenticate(authHeader: string | undefined): Promise<AuthContext> {
+  if (!authHeader?.startsWith('Bearer ')) {
+    throw new AppError('인증이 필요합니다.', 401, 'UNAUTHORIZED');
+  }
+  const token = authHeader.slice(7);
+  const userId = usesSupabaseAuth() ? await verifySupabaseUserId(token) : verifyLocalUserId(token);
+  if (process.env.DB_DRIVER === 'postgres') return loadPostgresAuth(userId);
+
+  const user = await activeGameUser(userId);
+  const profile = await (await getAuthRepo()).findProfileByUserId(userId);
+  return { userId, role: user.role, playerId: profile?.playerId };
+}
+
+function runAuthenticated(c: Pick<Context<{ Variables: AuthContext }>, 'set'>, auth: AuthContext, next: Next): Promise<void> {
+  c.set('userId', auth.userId);
+  c.set('role', auth.role);
+  if (auth.playerId !== undefined) c.set('playerId', auth.playerId);
+  return authContext.run(auth, next);
+}
+
+/** JWT Bearer 인증 미들웨어 (일반 사용자) */
+export async function jwtAuth(c: Context<{ Variables: { userId: string } }>, next: Next) {
+  const auth = await authenticate(c.req.header('Authorization'));
+  // Keep the former Postgres ownership guard ahead of replay and the player-scoped rate limit.
+  if (process.env.DB_DRIVER === 'postgres' && c.req.method === 'POST' && c.req.path.startsWith('/api/players/')) {
+    const requested = c.req.param('id');
+    if (requested) assertPlayerOwnership(auth.playerId, requested);
+  }
+  await runAuthenticated(c, auth, next);
+}
+
+/** 운영자 권한은 토큰의 role 대신 현재 계정의 role로 확인한다. */
+export async function operatorAuth(c: Context<{ Variables: { userId: string; role: string } }>, next: Next) {
+  const auth = await authenticate(c.req.header('Authorization'));
+  if (!['operator', 'admin', 'administrator'].includes(auth.role)) {
     throw new AppError('운영자 권한이 필요합니다.', 403, 'FORBIDDEN');
   }
-
-  c.set('userId', p.sub);
-  c.set('role', currentUser.role);
-  await next();
+  await runAuthenticated(c, auth, next);
 }
 
 /**
@@ -106,48 +112,4 @@ export function requirePermission(permission: string) {
 
     await next();
   };
-}
-
-/**
- * JWT Bearer 인증 미들웨어 (일반 사용자)
- * Authorization: Bearer <access_token>
- *
- * 검증: 서명, 만료시간, type=access, 필수 claim 존재
- */
-export async function jwtAuth(c: Context<{ Variables: { userId: string } }>, next: Next) {
-  const authHeader = c.req.header('Authorization');
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new AppError('인증이 필요합니다.', 401, 'UNAUTHORIZED');
-  }
-
-  const token = authHeader.slice(7);
-  if (usesSupabaseAuth()) {
-    const user = await verifySupabaseAccess(token);
-    await activeGameUser(user.id);
-    c.set('userId', user.id);
-    await next();
-    return;
-  }
-
-  let payload: unknown;
-  try {
-    payload = jwt.verify(token, jwtSecret('JWT_ACCESS_SECRET'), { complete: false });
-  } catch (err) {
-    if (err instanceof jwt.TokenExpiredError) {
-      throw new AppError('토큰이 만료되었습니다.', 401, 'TOKEN_EXPIRED');
-    }
-    if (err instanceof jwt.JsonWebTokenError) {
-      throw new AppError('유효하지 않은 토큰입니다.', 401, 'INVALID_TOKEN');
-    }
-    throw new AppError('인증에 실패했습니다.', 401, 'UNAUTHORIZED');
-  }
-  if (!isValidPayload(payload)) {
-    throw new AppError('유효하지 않은 토큰 형식입니다.', 401, 'INVALID_TOKEN');
-  }
-
-  const p = payload as JwtPayload;
-  await activeGameUser(p.sub);
-  c.set('userId', p.sub);
-  await next();
 }

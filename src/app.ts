@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import { sql } from 'drizzle-orm';
-import { postgresRequestTransaction } from './shared/postgres-request.js';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { bodyLimit } from 'hono/body-limit';
@@ -74,7 +73,6 @@ app.use('*', cors({
 }));
 
 app.use('*', bodyLimit({ maxSize: 50 * 1024 }));
-app.use('*', postgresRequestTransaction);
 
 // ─── 에러 처리 ─────────────────────────────────────
 

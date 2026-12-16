@@ -1,6 +1,10 @@
 import type { Context, Next } from 'hono';
 import { AppError } from './errors.js';
 
+export type IdempotencyContext = Context<{
+  Variables: { idempotencyKey: string; userId?: string; commitOnError?: boolean };
+}>;
+
 // ─── 멱등성 응답 캐시 ───────────────────────────────
 
 interface CacheEntry {
@@ -50,9 +54,9 @@ function ensureCleanup() {
  * 멱등성 키 미들웨어
  *
  * 키를 인증 주체, 메서드, 경로에 scope하고 본문 해시를 확인한다.
- * 동시 재시도는 직렬화하고 성공 응답만 프로세스 메모리에 캐시한다.
+ * 동시 재시도는 직렬화하고 성공 응답만 PostgreSQL 또는 프로세스 메모리에 캐시한다.
  */
-export async function idempotencyGuard(c: Context<{ Variables: { idempotencyKey: string } }>, next: Next) {
+export async function idempotencyGuard(c: IdempotencyContext, next: Next) {
   const key = c.req.header('Idempotency-Key');
 
   if (!key || key.length < 1) {
@@ -69,8 +73,7 @@ export async function idempotencyGuard(c: Context<{ Variables: { idempotencyKey:
 
   const body = await c.req.raw.clone().text();
   const requestHash = await sha256(body);
-  const principal = 'userId' in c.var && typeof c.var.userId === 'string'
-    ? c.var.userId : c.req.header('CF-Connecting-IP') ?? 'anonymous';
+  const principal = c.get('userId') ?? c.req.header('CF-Connecting-IP') ?? 'anonymous';
   const url = new URL(c.req.url);
   const scopedKey = await sha256(JSON.stringify([principal, c.req.method, url.pathname + url.search, key]));
 

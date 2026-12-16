@@ -1,4 +1,5 @@
 import { app } from './app.js';
+import { getPath } from 'hono/utils/url';
 import { validateProductionSecrets } from './shared/validate-secrets.js';
 import { withPostgresConnection, getDb } from './db/postgres-connection.js';
 import { processAiRun } from './ai/worker.js';
@@ -16,6 +17,16 @@ interface WorkerEnvironment {
   readonly AI_RUNS_QUEUE: Queue<{ readonly runId: string }>;
 }
 const queueMessage = z.object({ runId: z.string().uuid() });
+
+function isStaticCatalog(path: string): boolean {
+  if (path === '/api/parts/my') return false;
+  return path === '/api/research'
+    || path === '/api/crafting/blueprints'
+    || /^\/api\/parts(?:\/[^/]+)?$/.test(path)
+    || /^\/api\/upgrades(?:\/(?:group\/)?[^/]+)?$/.test(path)
+    || /^\/api\/stages\/[^/]+\/bosses$/.test(path);
+}
+
 function databaseUrl(env: WorkerEnvironment): string {
   const url = env.HYPERDRIVE?.connectionString || env.DATABASE_URL;
   if (!url) throw new Error('HYPERDRIVE or DATABASE_URL must be configured');
@@ -29,6 +40,10 @@ const worker = {
     if (path === '/health' || path === '/health/live' || path === '/api/health') return app.fetch(request);
     try {
       validateProductionSecrets();
+      const serve = () => withRuntime(env.AI_RUNS_QUEUE, async () => app.fetch(request));
+      // Match Hono's decoded path so encoded spellings of /parts/my still require the DB.
+      if (request.method === 'GET' && isStaticCatalog(getPath(request))) return await serve();
+
       const cacheKey = stageCacheKey(request);
       const cachedStagesBody = cacheKey ? await readStageCache(cacheKey) : undefined;
       if (cachedStagesBody !== undefined) {
@@ -37,8 +52,7 @@ const worker = {
         if (hit.status === 200) hit.headers.set(STAGE_CACHE_HEADER, 'HIT');
         return hit;
       }
-      const response = await withPostgresConnection(databaseUrl(env), () =>
-        withRuntime(env.AI_RUNS_QUEUE, async () => app.fetch(request)));
+      const response = await withPostgresConnection(databaseUrl(env), serve);
       if (cacheKey && response.status === 200) {
         response.headers.set(STAGE_CACHE_HEADER, 'MISS');
         await writeStageCache(cacheKey, response, ctx);

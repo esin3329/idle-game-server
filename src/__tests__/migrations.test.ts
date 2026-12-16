@@ -7,6 +7,7 @@ const EXPECTED_MIGRATIONS = [
   '20261005083457_crafting_idempotency.sql',
   '20261005083458_battle_upgrade_option_constraints.sql',
   '20261127000001_normalize_stage_ids.sql',
+  '20261215000001_backend_redesign_indexes.sql',
 ];
 
 describe('PostgreSQL (Supabase) migrations', () => {
