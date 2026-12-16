@@ -11,6 +11,7 @@ import { partsRoutes, mechaRoutes } from './modules/mecha/index.js';
 import { researchRoutes } from './modules/research/index.js';
 import { craftingRoutes } from './modules/crafting/index.js';
 import { adminRoutes } from './modules/admin/index.js';
+import { resolveAdminCorsOrigins } from './modules/admin/routes.js';
 import { AppError } from './shared/errors.js';
 import { logger } from './shared/logger.js';
 import { operatorAuth } from './shared/jwt-auth.js';
@@ -65,8 +66,15 @@ app.use('*', async (c, next) => {
 
 app.use('*', secureHeaders());
 
+const appCorsOrigins = process.env.CORS_ORIGIN?.split(',') || ['http://localhost:5173'];
+const ADMIN_PATH = /^\/(?:api\/)?admin(?:\/|$)/;
+
 app.use('*', cors({
-  origin: process.env.CORS_ORIGIN?.split(',') || ['http://localhost:5173'],
+  // Preflights are answered here and never reach the admin router, so admin paths must use the admin origin list.
+  origin: (origin, c) => {
+    const allowed = ADMIN_PATH.test(c.req.path) ? resolveAdminCorsOrigins() : appCorsOrigins;
+    return allowed.includes(origin) ? origin : null;
+  },
   allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
   maxAge: 86400,

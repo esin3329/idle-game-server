@@ -101,6 +101,19 @@ describe('admin CORS', () => {
     }
   });
 
+  it('answers composed-app admin preflights from ADMIN_CORS_ORIGIN only', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_CORS_ORIGIN', adminOrigin);
+    const preflight = (path: string, origin: string) => app.request(path, {
+      method: 'OPTIONS',
+      headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'Authorization' },
+    });
+    expect((await preflight('/api/admin/users', adminOrigin)).headers.get('Access-Control-Allow-Origin')).toBe(adminOrigin);
+    expect((await preflight('/api/admin/users', gameOrigin)).headers.has('Access-Control-Allow-Origin')).toBe(false);
+    expect((await preflight('/api/stages', gameOrigin)).headers.get('Access-Control-Allow-Origin')).toBe(gameOrigin);
+    expect((await preflight('/api/stages', adminOrigin)).headers.has('Access-Control-Allow-Origin')).toBe(false);
+  });
+
   it('honors the fallback on /api preflight and narrows the global allowlist on admin responses', async () => {
     const preflight = await app.request('/api/admin/health', { method: 'OPTIONS', headers: { Origin: gameOrigin } });
     expect(preflight.status).toBe(204);

@@ -162,6 +162,9 @@ export const postgresMechaConfigRepo: MechaConfigRepository = {
   async activateConfig(id: string, playerId: string): Promise<MechaConfig | null> {
     return withTransaction(async () => {
       const db = getDb();
+      // Serialize activations per player: locking only the target row deadlocks when two
+      // concurrent activations each bulk-deactivate the other's locked row.
+      await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'mecha-config:' + playerId}, 0))`);
       const target = await db.select({ playerId: mechaConfigs.playerId }).from(mechaConfigs)
         .where(eq(mechaConfigs.id, id)).limit(1).for('update');
       if (target.length === 0 || target[0].playerId !== playerId) return null;
