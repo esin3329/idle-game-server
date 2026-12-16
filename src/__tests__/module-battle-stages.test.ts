@@ -130,11 +130,17 @@ describe('GET /api/stages', () => {
   });
 });
 
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
 describe('battle rejection auditing', () => {
   it.each(['progress', 'finish'])('awaits the audit for rejected %s and keeps both identities', async action => {
     const session = await startBattleSession(userId, first.id);
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
+    const entered = deferred();
+    const release = deferred();
     const write = vi.spyOn(repo, 'createSecurityEvent').mockImplementation(async () => {
       entered.resolve();
       await release.promise;
