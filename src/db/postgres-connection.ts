@@ -6,8 +6,21 @@ import * as schema from './postgres-schema.js';
 export type PostgresDb = Pick<NodePgDatabase<typeof schema>, 'select' | 'insert' | 'update' | 'delete' | 'execute' | 'transaction'>;
 const context = new AsyncLocalStorage<PostgresDb>();
 const connectionStringContext = new AsyncLocalStorage<string>();
+export const txDepthStore = new AsyncLocalStorage<number>();
 let pool: Pool | undefined;
 let independentPool: Pool | undefined;
+
+export function getPostgresTransactionDepth(): number {
+  return txDepthStore.getStore() ?? 0;
+}
+
+export function isInPostgresTransaction(): boolean {
+  return getPostgresTransactionDepth() > 0;
+}
+
+function runWithDb<T>(db: PostgresDb, depth: number, callback: () => Promise<T>): Promise<T> {
+  return context.run(db, () => txDepthStore.run(depth, callback));
+}
 
 export function getDb(): PostgresDb {
   const current = context.getStore();
@@ -26,7 +39,7 @@ export async function withPostgresConnection<T>(connectionString: string, callba
   client.on('error', () => {});
   try {
     await client.connect();
-    return await connectionStringContext.run(connectionString, () => context.run(drizzle(client, { schema }), callback));
+    return await connectionStringContext.run(connectionString, () => runWithDb(drizzle(client, { schema }), 0, callback));
   } finally {
     await client.end().catch(() => {});
   }
@@ -42,14 +55,7 @@ export async function withPostgresConnection<T>(connectionString: string, callba
 export async function withIndependentPostgresConnection<T>(callback: (db: PostgresDb) => Promise<T>): Promise<T> {
   const activeConnectionString = connectionStringContext.getStore();
   if (activeConnectionString) {
-    const client = new Client({ connectionString: activeConnectionString, connectionTimeoutMillis: 10000 });
-    client.on('error', () => {});
-    try {
-      await client.connect();
-      return await callback(drizzle(client, { schema }));
-    } finally {
-      await client.end().catch(() => {});
-    }
+    return withPostgresConnection(activeConnectionString, () => callback(getDb()));
   }
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_URL is required for PostgreSQL');
@@ -57,11 +63,13 @@ export async function withIndependentPostgresConnection<T>(callback: (db: Postgr
     independentPool = new Pool({ connectionString, max: 5, connectionTimeoutMillis: 10000 });
     independentPool.on('error', () => {});
   }
-  return callback(drizzle(independentPool, { schema }));
+  const db = drizzle(independentPool, { schema });
+  return runWithDb(db, 0, () => callback(db));
 }
 
 export function withPostgresTransaction<T>(callback: () => Promise<T>): Promise<T> {
-  return getDb().transaction((tx) => context.run(tx, callback));
+  const depth = getPostgresTransactionDepth() + 1;
+  return getDb().transaction((tx) => runWithDb(tx, depth, callback));
 }
 
 export async function closePostgresPool(): Promise<void> {

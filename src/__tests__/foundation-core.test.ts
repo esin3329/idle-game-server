@@ -7,14 +7,16 @@ const { withPostgresTransactionSpy } = vi.hoisted(() => ({
   withPostgresTransactionSpy: vi.fn(async <T>(callback: () => Promise<T>): Promise<T> => callback()),
 }));
 
-vi.mock('../db/postgres-connection.js', () => ({
-  getDb: vi.fn(),
-  withPostgresConnection: vi.fn(),
-  withIndependentPostgresConnection: vi.fn(),
-  withPostgresTransaction: withPostgresTransactionSpy,
-  closePostgresPool: vi.fn(),
-  isPostgresUniqueViolation: vi.fn(() => false),
-}));
+vi.mock('../db/postgres-connection.js', async (importOriginal) => {
+  const postgres = await importOriginal<typeof import('../db/postgres-connection.js')>();
+  return {
+    ...postgres,
+    withPostgresTransaction: <T>(callback: () => Promise<T>) => {
+      const depth = postgres.getPostgresTransactionDepth() + 1;
+      return withPostgresTransactionSpy(() => postgres.txDepthStore.run(depth, callback));
+    },
+  };
+});
 
 const {
   isInPostgresTransaction,

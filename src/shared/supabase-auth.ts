@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assertActiveAccount } from '../core/http/auth.js';
 import { getAuthRepo } from '../provider.js';
 import { AppError } from './errors.js';
 import type { TokenPair } from './auth-service.js';
@@ -80,17 +81,19 @@ export async function supabaseLogout(refreshToken: string): Promise<void> {
 export async function activeGameUser(id: string) {
   const repo = await getAuthRepo();
   const user = await repo.findUserById(id);
-  if (!user) throw new AppError('게임 계정 연결이 필요합니다.', 403, 'ACCOUNT_NOT_LINKED');
-  if (user.status !== 'active') throw new AppError('비활성화된 계정입니다.', 403, 'ACCOUNT_DISABLED');
-  if ((await repo.findActiveSanctions(id)).some((sanction) => sanction.type === 'suspension')) {
-    throw new AppError('제재된 계정입니다.', 403, 'ACCOUNT_SUSPENDED');
-  }
+  const suspended = user?.status === 'active'
+    && (await repo.findActiveSanctions(id)).some((sanction) => sanction.type === 'suspension');
+  assertActiveAccount(user, suspended);
   return user;
 }
 
-export async function verifySupabaseAccess(token: string) {
+export async function verifySupabaseUserId(token: string): Promise<string> {
   // Auth server verifies signature, expiry and identity; roles come from our DB.
   const result = identitySchema.safeParse(await authRequest('/user', undefined, token));
   if (!result.success) throw new AppError('유효하지 않은 토큰입니다.', 401, 'INVALID_TOKEN');
-  return activeGameUser(result.data.id);
+  return result.data.id;
+}
+
+export async function verifySupabaseAccess(token: string) {
+  return activeGameUser(await verifySupabaseUserId(token));
 }
