@@ -12,6 +12,7 @@ import { researchRoutes } from './modules/research/index.js';
 import { craftingRoutes } from './modules/crafting/index.js';
 import { adminRoutes } from './modules/admin/index.js';
 import { resolveAdminCorsOrigins } from './modules/admin/routes.js';
+import { getRepoDriver } from './provider.js';
 import { AppError } from './shared/errors.js';
 import { logger } from './shared/logger.js';
 import { operatorAuth } from './shared/jwt-auth.js';
@@ -135,9 +136,7 @@ app.get('/health/live', (c) => c.json({ status: 'ok' }));
 app.get('/ready', async (c) => {
   if (!isReady) return c.json({ status: 'not ready' }, 503);
   try {
-    const usesJson = process.env.DB_DRIVER === 'json'
-      || (process.env.DB_DRIVER === undefined && process.env.NODE_ENV !== 'production' && !process.env.DATABASE_URL);
-    if (usesJson) {
+    if (getRepoDriver() === 'memory') {
       dbConnected = true;
     } else {
       const { getDb } = await import('./db/postgres-connection.js');

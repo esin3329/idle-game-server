@@ -1,40 +1,16 @@
 import { describe, it, expect, beforeEach, afterAll, afterEach, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
 import { Hono } from 'hono';
 import jwt from 'jsonwebtoken';
-
-// ─── 임시 디렉터리 + 주입 ───────────────────────────
-
-const tmpDir = mkdtempSync(join(homedir() || '/tmp', `idle-game-test-routes-`));
-
-import { setDataFilePath } from '../store.js';
-import routes from '../routes.js';
-import { createPlayer, updatePlayer } from '../store.js';
+import { playerRoutes } from '../modules/player/index.js';
+import { memoryPlayerRepo } from '../modules/player/memory.repository.js';
+import { memoryResearchRepo } from '../modules/research/memory.repository.js';
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
 import { clearRateLimits } from '../shared/rate-limit.js';
 import { AppError } from '../shared/errors.js';
 import type { Player } from '../types.js';
 import { resetAllRepos } from '../provider.js';
 import { calcResearchBonus, calcUpgradeCost, DEFAULT_RESEARCH_BONUS } from '../shared/game-math.js';
-
-setDataFilePath(join(tmpDir, 'data.json'));
-const STORE_FILE_ENV = [
-  'DATA_FILE_USERS',
-  'DATA_FILE_SESSIONS',
-  'DATA_FILE_SANCTIONS',
-  'DATA_FILE_PROFILES',
-  'DATA_FILE_WALLETS',
-  'DATA_FILE_LEDGER',
-] as const;
-const originalStoreFileEnv = new Map(STORE_FILE_ENV.map((name) => [name, process.env[name]]));
-for (const name of STORE_FILE_ENV) {
-  process.env[name] = join(tmpDir, `${name.toLowerCase()}.json`);
-}
-const { jsonAuthRepo, resetAuthStores } = await import('../store-auth.js');
-const { resetWalletStores } = await import('../store-wallet.js');
-// 위 env 설정 이후에 로드해야 저장소 파일 경로가 반영되므로 동적 import
-const { jsonResearchRepo } = await import('../store-research.js');
 
 const nowISO = new Date().toISOString();
 const NONEXISTENT_ID = '00000000-0000-0000-0000-000000000000';
@@ -53,24 +29,14 @@ function makePlayer(overrides: Partial<Player> = {}): Player {
   };
 }
 
-// store 초기화
+// memory store 초기화
 beforeEach(async () => {
   clearRateLimits();
   resetAllRepos();
-  resetAuthStores();
-  resetWalletStores();
-  for (const name of STORE_FILE_ENV) {
-    const file = process.env[name];
-    if (file) {
-      try { unlinkSync(file); } catch {}
-    }
-  }
-  const isolatedDataFile = join(tmpDir, `data-${crypto.randomUUID()}.json`);
-  writeFileSync(isolatedDataFile, '[]', 'utf-8');
-  setDataFilePath(isolatedDataFile);
+  resetAllMemoryStores();
 
   const now = new Date().toISOString();
-  await jsonAuthRepo.createUser({
+  await memoryAuthRepo.createUser({
     id: 'test-user-id',
     email: 'test-user@example.test',
     nickname: 'test-user',
@@ -96,7 +62,7 @@ function createApp() {
   });
 
   app.notFound((c) => c.json({ error: 'Not found', code: 'ROUTE_NOT_FOUND' }, 404));
-  app.route('/api', routes);
+  app.route('/api', playerRoutes);
   return app;
 }
 
@@ -109,27 +75,14 @@ function authToken(userId = 'test-user-id'): { Authorization: string; 'Idempoten
 
 async function createOwnedPlayer(overrides: Partial<Player> = {}): Promise<Player> {
   const player = makePlayer(overrides);
-  createPlayer(player);
+  await memoryPlayerRepo.createPlayer(player);
   const now = new Date().toISOString();
-  await jsonAuthRepo.createProfile({
+  await memoryAuthRepo.createProfile({
     id: `profile-${player.id}`,
     playerId: player.id,
     userId: 'test-user-id',
     nickname: player.nickname,
     highestStage: 1,
-    createdAt: now,
-    updatedAt: now,
-  });
-  await jsonAuthRepo.createWallet({
-    id: `wallet-${player.id}`,
-    playerId: player.id,
-    userId: 'test-user-id',
-    currency: 'electricity',
-    electricity: player.electricity,
-    electricityPerSecond: player.electricityPerSecond,
-    scrap: 0,
-    balance: player.electricity,
-    lastClaimedAt: player.lastClaimedAt,
     createdAt: now,
     updatedAt: now,
   });
@@ -187,9 +140,9 @@ describe('GET /api/players', () => {
 
   it('limit/offset 쿼리로 페이지네이션할 수 있어야 한다', async () => {
     const app = createApp();
-    createPlayer(makePlayer({ nickname: '첫번째' }));
-    createPlayer(makePlayer({ nickname: '두번째' }));
-    createPlayer(makePlayer({ nickname: '세번째' }));
+    await memoryPlayerRepo.createPlayer(makePlayer({ nickname: '첫번째' }));
+    await memoryPlayerRepo.createPlayer(makePlayer({ nickname: '두번째' }));
+    await memoryPlayerRepo.createPlayer(makePlayer({ nickname: '세번째' }));
 
     const res = await app.request('/api/players?limit=1&offset=1', { method: 'GET' });
     expect(res.status).toBe(200);
@@ -212,7 +165,7 @@ describe('POST /api/players/:id/claim', () => {
     const app = createApp();
     const id = crypto.randomUUID();
     const player = makePlayer({ id });
-    createPlayer(player);
+    await memoryPlayerRepo.createPlayer(player);
 
     const res = await app.request(`/api/players/${id}/claim`, {
       method: 'POST',
@@ -243,7 +196,7 @@ describe('GET /api/players/:id/claim', () => {
     const app = createApp();
     const pastTime = new Date(Date.now() - 5000).toISOString(); // 5초 전
     const player = makePlayer({ lastClaimedAt: pastTime, electricityPerSecond: 10 });
-    createPlayer(player);
+    await memoryPlayerRepo.createPlayer(player);
 
     const res = await app.request(`/api/players/${player.id}/claim`, { method: 'GET' });
     expect(res.status).toBe(200);
@@ -257,7 +210,7 @@ describe('POST /api/players/:id/upgrade', () => {
   it('인증 없이 요청하면 401을 반환해야 한다', async () => {
     const app = createApp();
     const player = makePlayer({ electricity: 0 });
-    createPlayer(player);
+    await memoryPlayerRepo.createPlayer(player);
 
     const res = await app.request(`/api/players/${player.id}/upgrade`, {
       method: 'POST',
@@ -300,7 +253,7 @@ describe('GET /api/players/:id/upgrade', () => {
   it('업그레이드 정보를 조회할 수 있어야 한다', async () => {
     const app = createApp();
     const player = makePlayer({ electricity: 200, electricityPerSecond: 5 });
-    createPlayer(player);
+    await memoryPlayerRepo.createPlayer(player);
 
     const res = await app.request(`/api/players/${player.id}/upgrade`, { method: 'GET' });
     expect(res.status).toBe(200);
@@ -314,7 +267,7 @@ describe('GET /api/players/:id/upgrade', () => {
 
 function mockResearch(levels: Record<string, number>): void {
   const now = new Date().toISOString();
-  vi.spyOn(jsonResearchRepo, 'getAll').mockResolvedValue(Object.entries(levels).map(([code, level]) => ({
+  vi.spyOn(memoryResearchRepo, 'getAll').mockResolvedValue(Object.entries(levels).map(([code, level]) => ({
     id: code, playerId: 'p', code, level, completed: 0, createdAt: now, updatedAt: now,
   })));
 }
@@ -376,8 +329,8 @@ describe('GET /api/rankings', () => {
     const pastTime = new Date(Date.now() - 10000).toISOString();
     const p1 = makePlayer({ id: 'p1', nickname: '부자', electricity: 1000, electricityPerSecond: 10, lastClaimedAt: pastTime });
     const p2 = makePlayer({ id: 'p2', nickname: '거지', electricity: 10, electricityPerSecond: 1, lastClaimedAt: pastTime });
-    createPlayer(p1);
-    createPlayer(p2);
+    await memoryPlayerRepo.createPlayer(p1);
+    await memoryPlayerRepo.createPlayer(p2);
 
     const res = await app.request('/api/rankings', { method: 'GET' });
     expect(res.status).toBe(200);
@@ -391,8 +344,8 @@ describe('GET /api/rankings', () => {
   it('limit/offset 쿼리로 랭킹을 페이지네이션할 수 있어야 한다', async () => {
     const app = createApp();
     const pastTime = new Date(Date.now() - 10000).toISOString();
-    createPlayer(makePlayer({ id: 'p1', nickname: '부자', electricity: 1000, electricityPerSecond: 10, lastClaimedAt: pastTime }));
-    createPlayer(makePlayer({ id: 'p2', nickname: '거지', electricity: 10, electricityPerSecond: 1, lastClaimedAt: pastTime }));
+    await memoryPlayerRepo.createPlayer(makePlayer({ id: 'p1', nickname: '부자', electricity: 1000, electricityPerSecond: 10, lastClaimedAt: pastTime }));
+    await memoryPlayerRepo.createPlayer(makePlayer({ id: 'p2', nickname: '거지', electricity: 10, electricityPerSecond: 1, lastClaimedAt: pastTime }));
 
     const res = await app.request('/api/rankings?limit=1&offset=1', { method: 'GET' });
     expect(res.status).toBe(200);
@@ -407,7 +360,7 @@ describe('GET /api/players/:id/idle-rewards', () => {
     const app = createApp();
     const pastTime = new Date(Date.now() - 5000).toISOString();
     const player = makePlayer({ lastClaimedAt: pastTime, electricityPerSecond: 2 });
-    createPlayer(player);
+    await memoryPlayerRepo.createPlayer(player);
 
     const res = await app.request(`/api/players/${player.id}/idle-rewards`, { method: 'GET' });
     expect(res.status).toBe(200);
@@ -444,7 +397,7 @@ describe('비밀값 노출 방지', () => {
   it('GET /api/players/:id 응답에 비밀값이 없어야 한다', async () => {
     const app = createApp();
     const player = makePlayer();
-    createPlayer(player);
+    await memoryPlayerRepo.createPlayer(player);
 
     const res = await app.request(`/api/players/${player.id}`, { method: 'GET' });
     expect(res.status).toBe(200);
@@ -455,7 +408,7 @@ describe('비밀값 노출 방지', () => {
     const player = await createOwnedPlayer({ electricity: 10, electricityPerSecond: 2 });
     const { adjustBalance } = await import('../shared/wallet.js');
     await adjustBalance(player.id, 30, 'test', crypto.randomUUID());
-    updatePlayer(player.id, { electricity: 999, electricityPerSecond: 99 });
+    await memoryPlayerRepo.updatePlayer(player.id, { electricity: 999, electricityPerSecond: 99 });
 
     const response = await app.request(`/api/players/${player.id}`, { method: 'GET' });
     expect(response.status).toBe(200);
@@ -467,8 +420,8 @@ describe('비밀값 노출 방지', () => {
 
   it('GET /api/players 목록 응답에 비밀값이 없어야 한다', async () => {
     const app = createApp();
-    createPlayer(makePlayer());
-    createPlayer(makePlayer());
+    await memoryPlayerRepo.createPlayer(makePlayer());
+    await memoryPlayerRepo.createPlayer(makePlayer());
 
     const res = await app.request('/api/players', { method: 'GET' });
     expect(res.status).toBe(200);
@@ -509,8 +462,8 @@ describe('비밀값 노출 방지', () => {
   it('GET /api/rankings 응답에 apiKey가 없어야 한다', async () => {
     const app = createApp();
     const pastTime = new Date(Date.now() - 10000).toISOString();
-    createPlayer(makePlayer({ nickname: '랭커', electricity: 500, lastClaimedAt: pastTime }));
-    createPlayer(makePlayer({ nickname: '꼴찌', electricity: 10, lastClaimedAt: pastTime }));
+    await memoryPlayerRepo.createPlayer(makePlayer({ nickname: '랭커', electricity: 500, lastClaimedAt: pastTime }));
+    await memoryPlayerRepo.createPlayer(makePlayer({ nickname: '꼴찌', electricity: 10, lastClaimedAt: pastTime }));
 
     const res = await app.request('/api/rankings', { method: 'GET' });
     expect(res.status).toBe(200);
@@ -524,41 +477,7 @@ describe('비밀값 노출 방지', () => {
   });
 });
 
-describe('데이터 격리', () => {
-  it('임시 디렉터리를 사용해야 한다', () => {
-    expect(tmpDir).toContain('idle-game-test-routes');
-    expect(existsSync(tmpDir)).toBe(true);
-  });
-
-  it('실제 data.json을 생성하거나 수정하지 않아야 한다', async () => {
-    const existedBefore = existsSync('data.json');
-    const contentBefore = existedBefore ? readFileSync('data.json', 'utf-8') : null;
-
-    const app = createApp();
-    const res = await app.request('/api/players', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nickname: '격리테스트' }),
-    });
-    expect(res.status).toBe(201);
-
-    if (existedBefore) {
-      expect(existsSync('data.json')).toBe(true);
-      expect(readFileSync('data.json', 'utf-8')).toBe(contentBefore);
-    } else {
-      expect(existsSync('data.json')).toBe(false);
-    }
-  });
-});
-
 afterAll(() => {
   resetAllRepos();
-  resetAuthStores();
-  resetWalletStores();
-  for (const name of STORE_FILE_ENV) {
-    const value = originalStoreFileEnv.get(name);
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
-  try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  resetAllMemoryStores();
 });

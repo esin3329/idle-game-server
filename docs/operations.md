@@ -1,18 +1,19 @@
 # 운영 가이드
 
-기준일: 2026-11-27. 런타임은 **Cloudflare Workers + Supabase PostgreSQL + Hyperdrive + Queues/Cron**입니다. 로컬 개발과 Vitest만 JSON 저장소를 사용합니다.
+기준일: 2026-12-16. 런타임은 **Cloudflare Workers + Supabase PostgreSQL + Hyperdrive + Queues/Cron**입니다. 로컬 개발과 Vitest는 공유 인메모리 백엔드를 사용합니다.
 
-배포 전환 기록은 [CLOUDFLARE_DEPLOY.md](./CLOUDFLARE_DEPLOY.md), 스테이지 ID 정규화는 [STAGE_MIGRATION.md](./STAGE_MIGRATION.md), 과거 JSON 부하 수치는 [benchmark.md](./benchmark.md)를 봅니다.
+배포 전환 기록은 [CLOUDFLARE_DEPLOY.md](./CLOUDFLARE_DEPLOY.md), 스테이지 ID 정규화는 [STAGE_MIGRATION.md](./STAGE_MIGRATION.md), 과거 JSON 파일 저장소 기반 부하 수치는 [benchmark.md](./benchmark.md)를 봅니다.
 
 ## 1. 저장소 드라이버
 
-`src/provider.ts`의 `usePostgres()`가 저장소를 고릅니다.
+`src/provider.ts`의 `getRepoDriver()`가 저장소를 고릅니다.
 
 | `DB_DRIVER` | 동작 |
 |---|---|
 | `postgres` | Supabase PostgreSQL. `DATABASE_URL` 또는 Worker의 Hyperdrive 연결 문자열이 필요합니다. |
-| `json` | 프로세스 로컬 JSON (`DATA_FILE`, 기본 `data.json`). 개발·단위 테스트 전용입니다. |
-| 미설정 | `NODE_ENV=production`이거나 `DATABASE_URL`이 있으면 PostgreSQL, 그 외에는 JSON입니다. |
+| `memory` | 프로세스 공유 인메모리 백엔드. 모듈 간에 같은 테이블을 공유하며 파일에 저장하지 않으므로 재시작 시 데이터가 초기화됩니다. 개발·단위 테스트 전용입니다. |
+| `json` | `memory`의 폐기 예정 별칭입니다. 첫 사용 시 경고를 한 번 출력하고 같은 인메모리 백엔드를 사용합니다. |
+| 미설정 | `NODE_ENV=production`이거나 `DATABASE_URL`이 있으면 PostgreSQL, 그 외에는 인메모리입니다. |
 | `mysql` | 즉시 오류입니다. 드라이버가 없습니다. |
 
 Worker 변수(`wrangler.jsonc`의 `vars`)는 `DB_DRIVER=postgres`, `AUTH_PROVIDER=local`, `NODE_ENV=production`, `LOG_LEVEL=info`입니다.
@@ -29,6 +30,7 @@ SQL은 [supabase/migrations/](../supabase/migrations/)에 있습니다.
 | `20261005083457_crafting_idempotency.sql` | 제작 멱등성 |
 | `20261005083458_battle_upgrade_option_constraints.sql` | 전투 강화 선택 제약 |
 | `20261127000001_normalize_stage_ids.sql` | 스테이지 ID 정규화. 절차는 [STAGE_MIGRATION.md](./STAGE_MIGRATION.md) |
+| `20261215000001_backend_redesign_indexes.sql` | 백엔드 재설계 조회·트랜잭션 인덱스 |
 
 `npm run db:migrate:postgres`와 `npm run db:migrate`는 같은 실행기(`src/db/postgres-migrate-cli.ts`)입니다. `DATABASE_URL`이 없으면 시작하지 않습니다. 실행기는 `supabase/migrations/*.sql`을 이름순으로 읽고, 파일 원본 SHA-256을 `game.schema_migrations`와 비교합니다. 적용된 파일을 고치면 `Applied migration changed`로 중단합니다. 한 번의 실행은 단일 트랜잭션이며 `pg_advisory_xact_lock`으로 마이그레이터끼리만 직렬화합니다.
 
@@ -76,7 +78,7 @@ npm run db:reset-operator-password
 | `GET /health` | `{ status, uptime, environment }`. DB를 열지 않습니다. |
 | `GET /health/live` | `{ status: "ok" }`. DB를 열지 않습니다. |
 | `GET /api/health` | `{ status: "ok" }`. DB를 열지 않습니다. |
-| `GET /ready` | 연결 후 `SELECT 1`. JSON이면 DB 없이 ready. 연결 실패 시 Worker가 `503` `{ code: "DATABASE_UNAVAILABLE" }`. 연결은 됐지만 쿼리가 실패하면 `{ status: "degraded", checks.database: "disconnected" }`와 `503`. `markNotReady()`(Node 종료) 중에는 `{ status: "not ready" }` `503`. |
+| `GET /ready` | 연결 후 `SELECT 1`. 인메모리 드라이버면 DB 없이 ready. 연결 실패 시 Worker가 `503` `{ code: "DATABASE_UNAVAILABLE" }`. 연결은 됐지만 쿼리가 실패하면 `{ status: "degraded", checks.database: "disconnected" }`와 `503`. `markNotReady()`(Node 종료) 중에는 `{ status: "not ready" }` `503`. |
 | `GET /metrics` | `operatorAuth`. 아래 참고. |
 | `/api/*` | 게임·인증·운영 API. |
 
@@ -178,4 +180,4 @@ npx wrangler rollback
 - 마이그레이션 실행기(`npm run db:migrate:postgres`)로 관리하는 DB에서만 `game.schema_migrations`의 이름·체크섬 일치를 요구합니다. MCP로 초기화한 경로 B 운영 DB는 별도 backfill 전까지 이력 부재를 오류로 간주하지 않으며, 원본과 복구본의 기준선 상태(테이블 수·핵심 데이터)가 동일한지 확인합니다. 실행기를 쓰는 DB의 불일치는 [STAGE_MIGRATION.md](./STAGE_MIGRATION.md) 절차로만 해소합니다.
 - CI `unit` / `postgres` / `worker`가 기본 브랜치에서 녹색인지 확인합니다.
 
-JSON 저장소 기준의 2026-07-30 autocannon 수치는 용량 계획의 현재 PostgreSQL 수치가 아닙니다. [benchmark.md](./benchmark.md)는 그 측정 기록입니다.
+과거 JSON 파일 저장소 기준의 2026-07-30 autocannon 수치는 용량 계획의 현재 PostgreSQL 수치가 아닙니다. [benchmark.md](./benchmark.md)는 그 측정 기록입니다.

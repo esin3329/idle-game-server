@@ -1,7 +1,9 @@
 # 성능 기준값 (Benchmark)
 
+> **역사 기록:** 아래 2026-07-30 측정은 현재 제거된 JSON 파일 저장소(`DB_DRIVER=json`, 당시 파일 I/O 포함) 기준입니다. 현재 로컬/테스트 백엔드는 공유 인메모리(`DB_DRIVER=memory`)이며, 이 수치는 현재 PostgreSQL 또는 인메모리 백엔드의 성능 기준이 아닙니다.
+>
 > 최초 측정일: 2026-07-30
-> 환경: Node.js v24.17.0, JSON 저장소 (DB_DRIVER=json), 싱글 스레드
+> 환경: Node.js v24.17.0, 당시 JSON 파일 저장소 (제거됨), 싱글 스레드
 > 도구: autocannon v8.0.0 (connections=10, duration=10s)
 
 ---
@@ -23,7 +25,7 @@
 
 | 엔드포인트 | 단건 평균 | 비고 |
 |-----------|:--------:|------|
-| `POST /api/players` | ~15ms | 플레이어 생성 (JSON 파일 저장) |
+| `POST /api/players` | ~15ms | 플레이어 생성 (당시 JSON 파일 저장) |
 | `POST /auth/register` | ~80ms | 회원가입 (bcrypt hash + wallet 생성) |
 | `POST /api/players/:id/claim` | ~20ms | 방치 보상 수집 (adjustBalance + 원장) |
 | `POST /crafting/drop` | ~10ms | 설계도 드롭 |
@@ -50,7 +52,7 @@
 
 ### 병목
 - **JSON 직렬화**: `/parts`(4KB)가 `/health`(150B)보다 낮은 RPS (401 vs 392는 유사)
-- **파일 I/O**: JSON 저장소는 파일 쓰기 시 직렬 병목 (POST 성능 저하 원인)
+- **파일 I/O**: 당시 JSON 저장소는 파일 쓰기 시 직렬 병목이었습니다. JSON 파일 저장소는 후속 백엔드 재설계에서 공유 인메모리 백엔드로 대체되며 제거되었습니다.
 - **bcrypt**: 회원가입 시 bcrypt hash가 가장 큰 병목 (단건 80ms)
 
 ### MySQL 기대치
@@ -101,8 +103,8 @@ Logger          ~0.1ms     Pino JSON.stringify
 JWT verify      ~0.5ms     jsonwebtoken.verify()
 Zod 검증        ~0.3ms     스키마 파싱
 JSON 직렬화     ~0.5~2ms   c.json() (응답 크기 비례)
-파일 I/O(read)  ~0.5~3ms   JSON.parse (store 계열)
-파일 I/O(write) ~2~10ms    JSON.stringify + writeFileSync
+파일 I/O(read)  ~0.5~3ms   JSON.parse (제거된 JSON store 계열, 역사 기록)
+파일 I/O(write) ~2~10ms    JSON.stringify + writeFileSync (제거된 JSON store 계열, 역사 기록)
 adjustBalance   ~1~3ms     wallet 계산 + ledger 기록
 bcrypt hash     ~50~100ms  회원가입 시 password hashing
 ```
@@ -130,7 +132,7 @@ bcrypt hash     ~50~100ms  회원가입 시 password hashing
 
 1. **읽기 성능**: 서버 내부 처리 시간은 **1~5ms**로 매우 우수. 400+ RPS 달성.
 2. **병목 #1: bcrypt hash** (회원가입 50~120ms) → 전체 성능에 큰 영향 없음 (드문 요청)
-3. **병목 #2: JSON 파일 I/O** (POST 쓰기 시 5~15ms) → MySQL 전환 시 3~5배 개선 예상
+3. **병목 #2: JSON 파일 I/O** (POST 쓰기 시 5~15ms, 당시 수치) → 해당 JSON 파일 저장소는 제거되고 공유 인메모리 백엔드로 대체
 4. **병목 #3: 단일 코어 한계** → Node.js 싱글 스레드 특성상 CPU 집약적 작업 시 병목
 5. **오류율**: 정상 부하에서 **0%**, 과부하에서도 **< 10%** 로 안정적
 
@@ -139,7 +141,7 @@ bcrypt hash     ~50~100ms  회원가입 시 password hashing
 ## 변경 전후 성능 비교 (동일 조건)
 
 > 측정일: 2026-07-30
-> 조건: JSON 모드, NODE_ENV=development, 싱글 프로세스
+> 조건: 당시 JSON 파일 저장소 모드(제거됨), NODE_ENV=development, 싱글 프로세스
 > 측정: 서버 로그 durationMs 기준 (curl 오버헤드 제외)
 
 ### 읽기 엔드포인트
@@ -156,8 +158,8 @@ bcrypt hash     ~50~100ms  회원가입 시 password hashing
 
 | 엔드포인트 | 변경 전 | 변경 후 | 차이 | 비고 |
 |-----------|:------:|:------:|:----:|------|
-| `POST /api/players` | 5~15ms | 5~15ms | **동일** | JSON 파일 저장 |
-| `POST /crafting/drop` | 5~15ms | 5~15ms | **동일** | JSON 파일 저장 |
+| `POST /api/players` | 5~15ms | 5~15ms | **동일** | 당시 JSON 파일 저장 |
+| `POST /crafting/drop` | 5~15ms | 5~15ms | **동일** | 당시 JSON 파일 저장 |
 | `POST /auth/register` | 50~120ms | 50~120ms | **동일** | bcrypt hash (Worker 미적용 시) |
 
 ### 부하 테스트 (autocannon, 10 connections, 8s)

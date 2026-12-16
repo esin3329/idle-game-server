@@ -9,24 +9,20 @@ import EmbeddedPostgres from 'embedded-postgres';
 import jwt from 'jsonwebtoken';
 import { closePostgresPool, getDb, withTransaction } from '../core/db/postgres.js';
 import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
-import { postgresAdminRepo } from '../db/postgres-admin.repository.js';
-import { postgresAuthRepo, registerUserTransaction } from '../db/postgres-auth.repository.js';
+import { postgresAdminRepo } from '../modules/admin/postgres.repository.js';
+import { postgresAuthRepo, registerUserTransaction } from '../modules/auth/postgres.repository.js';
 import { migratePostgres } from '../db/postgres-migrate.js';
 import { clearIdempotencyCache } from '../shared/idempotency.js';
 import type { User } from '../types.js';
 
-// The legacy JSON adapters and the app's global CORS policy read env at import time.
+// The app's global CORS policy reads env at import time.
 const directory = mkdtempSync(join(tmpdir(), 'auth-admin-'));
 const gameOrigin = 'https://game.example.test';
 const adminOrigin = 'https://ops.example.test';
 const localOrigins = ['http://localhost:3000', 'http://127.0.0.1:3000'];
-for (const name of ['USERS', 'SESSIONS', 'SANCTIONS', 'PROFILES', 'WALLETS', 'ADMIN_GRANTS']) {
-  vi.stubEnv(`DATA_FILE_${name}`, join(directory, `${name}.json`));
-}
-vi.stubEnv('DATA_FILE', join(directory, 'players.json'));
 vi.stubEnv('CORS_ORIGIN', gameOrigin);
 const { memoryAuthRepo } = await import('../modules/auth/memory.repository.js');
-const { memoryAdminRepo, seedJsonSecurityEvent } = await import('../modules/admin/memory.repository.js');
+const { memoryAdminRepo, seedMemorySecurityEvent } = await import('../modules/admin/memory.repository.js');
 const { adminRoutes, resolveAdminCorsOrigins } = await import('../modules/admin/index.js');
 const { refreshTokens, registerUser } = await import('../shared/auth-service.js');
 const { app } = await import('../app.js');
@@ -43,15 +39,12 @@ function headers() {
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() };
 }
 
-beforeAll(async () => {
-  await memoryAuthRepo.createUser({ ...admin });
-});
-
-beforeEach(() => {
-  vi.stubEnv('DB_DRIVER', 'json');
+beforeEach(async () => {
+  vi.stubEnv('DB_DRIVER', 'memory');
   vi.stubEnv('AUTH_PROVIDER', 'local');
   vi.stubEnv('ADMIN_CORS_ORIGIN', undefined);
   vi.stubEnv('CORS_ORIGIN', gameOrigin);
+  await memoryAuthRepo.createUser({ ...admin });
 });
 
 afterEach(() => {
@@ -193,7 +186,7 @@ describe('admin validation and response contracts', () => {
     expect(detail).not.toHaveProperty('refreshToken');
   });
 
-  it('keeps the AI queue unavailable on JSON after successful input validation', async () => {
+  it('keeps the AI queue unavailable on the memory backend after successful input validation', async () => {
     const response = await app.request('/api/admin/ai/analyze', {
       method: 'POST', headers: headers(),
       body: JSON.stringify({ targetUserId: admin.id, provider: 'gemini', caseType: 'missing_reward', question: 'Where is the reward?' }),
@@ -216,7 +209,7 @@ describe('auth and admin repositories', () => {
     return { token, session };
   }
 
-  it('allows just one simultaneous rotation on the JSON adapter', async () => {
+  it('allows just one simultaneous rotation on the memory adapter', async () => {
     const { token, session } = sessionFixture();
     await memoryAuthRepo.createSession(session);
     const results = await Promise.allSettled([refreshTokens(token), refreshTokens(token)]);
@@ -227,16 +220,14 @@ describe('auth and admin repositories', () => {
     await expect(refreshTokens(token)).rejects.toMatchObject({ status: 401, code: 'TOKEN_EXPIRED' });
   });
 
-  it('clears both memory caches without deleting persisted JSON data', async () => {
-    const cached = await memoryAuthRepo.findUserById(admin.id);
-    cached!.nickname = 'unsaved';
-    seedJsonSecurityEvent({ userId: admin.id, eventType: 'test_event' });
-    expect((await memoryAuthRepo.findUserById(admin.id))?.nickname).toBe('unsaved');
+  it('clears shared auth and admin state on resetAllMemoryStores', async () => {
+    seedMemorySecurityEvent({ userId: admin.id, eventType: 'test_event' });
+    expect((await memoryAuthRepo.findUserById(admin.id))?.nickname).toBe(admin.nickname);
     expect(await memoryAdminRepo.listSecurityEvents()).toHaveLength(1);
 
     resetAllMemoryStores();
 
-    expect((await memoryAuthRepo.findUserById(admin.id))?.nickname).toBe(admin.nickname);
+    expect(await memoryAuthRepo.findUserById(admin.id)).toBeUndefined();
     expect(await memoryAdminRepo.listSecurityEvents()).toEqual([]);
   });
 });

@@ -1,14 +1,12 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
 import jwt from 'jsonwebtoken';
 import { resetAllRepos } from '../provider.js';
-import { jsonAuthRepo, resetAuthStores } from '../store-auth.js';
-import { jsonWalletRepo, resetWalletStores } from '../store-wallet.js';
-import { resetAdminStores, seedJsonSecurityEvent } from '../store-admin.js';
-import { resetItemLedger } from '../store-item-ledger.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
+import { memoryWalletRepo } from '../modules/economy/memory.repository.js';
+import { seedMemorySecurityEvent } from '../modules/admin/memory.repository.js';
 import { clearRateLimits } from '../shared/rate-limit.js';
 import { clearIdempotencyCache } from '../shared/idempotency.js';
 
@@ -20,28 +18,6 @@ const OPERATOR_ID = 'operator-op-1';
 const TARGET_USER_ID = 'target-user-1';
 const TARGET_PLAYER_ID = 'target-player-1';
 
-const DATA_FILES = [
-  'data-users.json',
-  'data-sessions.json',
-  'data-sanctions.json',
-  'data-profiles.json',
-  'data-wallets.json',
-  'data-ledger.json',
-  'data-admin-grants.json',
-  'data-item-ledger.json',
-];
-
-function cleanupDataFiles() {
-  for (const file of DATA_FILES) {
-    for (const suffix of ['', '.bak']) {
-      const path = join(process.cwd(), file + suffix);
-      if (existsSync(path)) {
-        try { unlinkSync(path); } catch {}
-      }
-    }
-  }
-}
-
 function bearerFor(userId: string, role: string) {
   const token = jwt.sign({ sub: userId, type: 'access', role }, JWT_SECRET, { expiresIn: '1h' });
   return {
@@ -52,34 +28,30 @@ function bearerFor(userId: string, role: string) {
 }
 
 beforeEach(async () => {
-  process.env.DB_DRIVER = 'json';
-  cleanupDataFiles();
+  process.env.DB_DRIVER = 'memory';
   clearRateLimits();
   clearIdempotencyCache();
   resetAllRepos();
-  resetAuthStores();
-  resetWalletStores();
-  resetAdminStores();
-  resetItemLedger();
+  resetAllMemoryStores();
 
   const now = new Date().toISOString();
-  await jsonAuthRepo.createUser({
+  await memoryAuthRepo.createUser({
     id: ADMIN_ID, email: 'admin@example.test', nickname: '관리자',
     passwordHash: 'secret-hash', status: 'active', role: 'admin', createdAt: now, updatedAt: now,
   });
-  await jsonAuthRepo.createUser({
+  await memoryAuthRepo.createUser({
     id: OPERATOR_ID, email: 'operator@example.test', nickname: '운영자',
     passwordHash: 'secret-hash', status: 'active', role: 'operator', createdAt: now, updatedAt: now,
   });
-  await jsonAuthRepo.createUser({
+  await memoryAuthRepo.createUser({
     id: TARGET_USER_ID, email: 'target@example.test', nickname: '대상유저',
     passwordHash: 'secret-hash', status: 'active', role: 'user', createdAt: now, updatedAt: now,
   });
-  await jsonAuthRepo.createProfile({
+  await memoryAuthRepo.createProfile({
     id: crypto.randomUUID(), playerId: TARGET_PLAYER_ID, userId: TARGET_USER_ID,
     nickname: '대상유저', highestStage: 1, createdAt: now, updatedAt: now,
   });
-  await jsonAuthRepo.createWallet({
+  await memoryAuthRepo.createWallet({
     id: crypto.randomUUID(), playerId: TARGET_PLAYER_ID, userId: TARGET_USER_ID,
     currency: 'electricity', electricity: 100, electricityPerSecond: 1, scrap: 0, balance: 100,
     lastClaimedAt: now, createdAt: now, updatedAt: now,
@@ -87,15 +59,11 @@ beforeEach(async () => {
 });
 
 afterAll(() => {
-  cleanupDataFiles();
   resetAllRepos();
-  resetAuthStores();
-  resetWalletStores();
-  resetAdminStores();
-  resetItemLedger();
+  resetAllMemoryStores();
 });
 
-describe('Admin API 권한, 정책 및 저장소 통합 (JSON)', () => {
+describe('Admin API 권한, 정책 및 저장소 통합 (메모리)', () => {
   it('지급 입력 검증: 0, 상한/하한 초과, 미지원 재화, 짧은 사유는 400을 반환한다', async () => {
     const cases = [
       { resourceType: 'currency', resourceCode: 'electricity', amount: 0, reasonText: '사유 다섯자 이상' },
@@ -144,7 +112,7 @@ describe('Admin API 권한, 정책 및 저장소 통합 (JSON)', () => {
     });
     expect(adminHigh.status).toBe(201);
 
-    const balance = await jsonWalletRepo.getBalance(TARGET_PLAYER_ID);
+    const balance = await memoryWalletRepo.getBalance(TARGET_PLAYER_ID);
     expect(balance?.balance).toBe(5100);
     expect(balance?.scrap).toBe(50000);
 
@@ -272,20 +240,20 @@ describe('Admin API 권한, 정책 및 저장소 통합 (JSON)', () => {
     const blocked = await demote(ADMIN_ID);
     expect(blocked.status).toBe(409);
     expect(((await blocked.json()) as { code: string }).code).toBe('LAST_ADMIN_PROTECTED');
-    expect((await jsonAuthRepo.findUserById(ADMIN_ID))?.role).toBe('admin');
+    expect((await memoryAuthRepo.findUserById(ADMIN_ID))?.role).toBe('admin');
 
     await app.request(`/api/admin/operators/${OPERATOR_ID}/role`, {
       method: 'PUT', headers: bearerFor(ADMIN_ID, 'admin'), body: JSON.stringify({ role: 'admin', reason: '관리자 추가' }),
     });
     expect((await demote(ADMIN_ID)).status).toBe(200);
-    expect((await jsonAuthRepo.findUserById(ADMIN_ID))?.role).toBe('operator');
+    expect((await memoryAuthRepo.findUserById(ADMIN_ID))?.role).toBe('operator');
   });
 
   /** AUTH_PROVIDER=supabase 환경에서 Supabase Auth /user 응답을 스텁하고, env·fetch를 반드시 복원한다. */
   async function withSupabaseAdmin(run: (headers: () => Record<string, string>, adminId: string) => Promise<void>) {
     const adminId = crypto.randomUUID();
     const now = new Date().toISOString();
-    await jsonAuthRepo.createUser({
+    await memoryAuthRepo.createUser({
       id: adminId, email: 'sb-admin@example.test', nickname: '수파관리자',
       passwordHash: 'secret-hash', status: 'active', role: 'admin', createdAt: now, updatedAt: now,
     });
@@ -311,7 +279,7 @@ describe('Admin API 권한, 정책 및 저장소 통합 (JSON)', () => {
       expect(res.status).toBe(501);
       const body: { code: string } = await res.json();
       expect(body.code).toBe('SUPABASE_AUTH_OPERATOR_CREATE_UNSUPPORTED');
-      expect(await jsonAuthRepo.findUserByEmail('sb@example.test')).toBeFalsy();
+      expect(await memoryAuthRepo.findUserByEmail('sb@example.test')).toBeFalsy();
     });
   });
 
@@ -333,7 +301,7 @@ describe('Admin API 권한, 정책 및 저장소 통합 (JSON)', () => {
 
   it('보안 이벤트 필터·잘못된 날짜 400 및 리뷰 정상/404를 처리한다', async () => {
     const eventId = crypto.randomUUID();
-    seedJsonSecurityEvent({
+    seedMemorySecurityEvent({
       id: eventId,
       eventType: 'battle_rejected',
       userId: TARGET_USER_ID,

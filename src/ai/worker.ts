@@ -1,4 +1,5 @@
 import { logger } from '../shared/logger.js';
+import { getRepoDriver } from '../provider.js';
 import { AppError } from '../shared/errors.js';
 import { analysisInputSchema, analyzeGameOpsIssue } from './game-ops.js';
 import {
@@ -84,7 +85,7 @@ async function poll(): Promise<void> {
 }
 
 export function startAiRunWorker(): void {
-  if (process.env.DB_DRIVER === 'json' || pollTimer) return;
+  if (getRepoDriver() === 'memory' || pollTimer) return;
   pollTimer = setInterval(() => { void poll(); }, POLL_INTERVAL_MS);
   void poll();
 }

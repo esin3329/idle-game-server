@@ -10,7 +10,7 @@
 | [operations.md](./operations.md) | 운영 가이드 (PostgreSQL, Hyperdrive, 헬스, 백업, 배포) |
 | [STAGE_MIGRATION.md](./STAGE_MIGRATION.md) | 스테이지 ID 정규화 마이그레이션 런북 |
 | [admin-ui-design.md](./admin-ui-design.md) | 관리자 SPA 화면·빌드·Worker 정적 서빙 |
-| [benchmark.md](./benchmark.md) | 2026-07-30 JSON 저장소 autocannon 기록 |
+| [benchmark.md](./benchmark.md) | 2026-07-30 당시 JSON 파일 저장소(제거됨) autocannon 역사 기록 |
 | [runbooks/missing-reward.md](./runbooks/missing-reward.md) | 보상 누락 확인 |
 | [runbooks/duplicate-grant.md](./runbooks/duplicate-grant.md) | 중복 지급 의심 확인 |
 | [runbooks/battle-rejected.md](./runbooks/battle-rejected.md) | 전투 결과 거절 확인 |

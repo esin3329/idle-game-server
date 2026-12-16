@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { getPostgresTransactionDepth, isInPostgresTransaction, runInSavepoint, withTransaction } from '../core/db/postgres.js';
 import { authContext } from '../core/http/auth.js';
 import type { AppEnv } from '../core/http/types.js';
-import { registerUserTransaction } from '../db/postgres-auth.repository.js';
+import { registerUserTransaction } from '../modules/auth/postgres.repository.js';
 import { getDb, withPostgresConnection, withPostgresTransaction } from '../db/postgres-connection.js';
 import { migratePostgres } from '../db/postgres-migrate.js';
 import { AppError } from '../shared/errors.js';

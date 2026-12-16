@@ -1,8 +1,9 @@
 /**
- * 순수 인메모리 Player 저장소 (파일 I/O 없음)
+ * Pure in-memory Player repository (no file I/O).
  *
- * `walletRepo`(메모리 지갑)를 주입받아 플레이어 생성 시 지갑을 함께 만들고,
- * listWithWallets / listRankings 를 Postgres 구현과 동일한 의미로 제공한다.
+ * `createMemoryPlayerRepository()` without a database creates isolated state for DI tests.
+ * The default `memoryPlayerRepo` stores players in `sharedMemoryDatabase` and creates their
+ * wallet through the shared memory wallet repository.
  */
 import type { Player } from '../../types.js';
 import type {
@@ -12,8 +13,10 @@ import type {
   PlayerRankingOptions,
 } from '../../core/ports/player.port.js';
 import type { BalanceResult } from '../../core/ports/economy.port.js';
-import { registerMemoryReset } from '../../core/testing/memory-registry.js';
 import { AppError } from '../../shared/errors.js';
+import {
+  createMemoryDatabase, sharedMemoryDatabase, type MemoryDatabase,
+} from '../../core/memory/database.js';
 import { memoryWalletRepo, type MemoryWalletRepository } from '../economy/memory.repository.js';
 
 export interface MemoryPlayerRepository extends PlayerRepository {
@@ -27,6 +30,8 @@ export interface MemoryPlayerRepositoryOptions {
   walletRepo?: MemoryWalletRepository;
   /** Clock used by listRankings (defaults to `Date.now()`); mirrors SQL CURRENT_TIMESTAMP. */
   now?: () => number;
+  /** Shared database to operate on; omitted creates an isolated player table. */
+  database?: MemoryDatabase;
 }
 
 function page<T>(items: T[], opts?: PlayerListOptions): T[] {
@@ -48,12 +53,14 @@ export function rankingWealth(balance: BalanceResult, nowMs: number, maxIdleSeco
 export function createMemoryPlayerRepository(options: MemoryPlayerRepositoryOptions = {}): MemoryPlayerRepository {
   const walletRepo = options.walletRepo ?? memoryWalletRepo;
   const now = options.now ?? (() => Date.now());
-  const players = new Map<string, Player>();
+  const players = options.database
+    ? options.database.players
+    : createMemoryDatabase().players;
 
   /** Equivalent of `players INNER JOIN wallet_balances` ordered by createdAt, id. */
   async function joined(): Promise<Array<{ player: Player; balance: BalanceResult }>> {
     const ordered = Array.from(players.values())
-      .sort((a, b) => (a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt)));
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const balances = await walletRepo.getBalances(ordered.map((p) => p.id));
     const byId = new Map(balances.map((b) => [b.playerId, b]));
     return ordered.flatMap((player) => {
@@ -66,17 +73,22 @@ export function createMemoryPlayerRepository(options: MemoryPlayerRepositoryOpti
     async createPlayer(player) {
       if (players.has(player.id)) throw new AppError('이미 존재하는 플레이어입니다.', 409, 'PLAYER_CONFLICT');
       players.set(player.id, { ...player });
-      await walletRepo.createWallet({
-        id: crypto.randomUUID(),
-        playerId: player.id,
-        userId: player.id,
-        electricity: player.electricity,
-        electricityPerSecond: player.electricityPerSecond,
-        balance: player.electricity,
-        lastClaimedAt: player.lastClaimedAt,
-        createdAt: player.createdAt,
-        updatedAt: player.updatedAt,
-      });
+      try {
+        await walletRepo.createWallet({
+          id: crypto.randomUUID(),
+          playerId: player.id,
+          userId: player.id,
+          electricity: player.electricity,
+          electricityPerSecond: player.electricityPerSecond,
+          balance: player.electricity,
+          lastClaimedAt: player.lastClaimedAt,
+          createdAt: player.createdAt,
+          updatedAt: player.updatedAt,
+        });
+      } catch (err) {
+        players.delete(player.id);
+        throw err;
+      }
       return { ...player };
     },
 
@@ -140,5 +152,7 @@ export function createMemoryPlayerRepository(options: MemoryPlayerRepositoryOpti
 }
 
 /** Default process-wide memory player store (reset via `resetAllMemoryStores()`). */
-export const memoryPlayerRepo: MemoryPlayerRepository = createMemoryPlayerRepository({ walletRepo: memoryWalletRepo });
-registerMemoryReset('player', () => memoryPlayerRepo.reset());
+export const memoryPlayerRepo: MemoryPlayerRepository = createMemoryPlayerRepository({
+  walletRepo: memoryWalletRepo,
+  database: sharedMemoryDatabase,
+});

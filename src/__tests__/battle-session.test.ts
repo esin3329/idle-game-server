@@ -1,47 +1,35 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import jwt from 'jsonwebtoken';
 import { getBattleRepo, resetAllRepos } from '../provider.js';
-import { resetAuthStores, jsonAuthRepo } from '../store-auth.js';
-import { resetBattleStores } from '../store-battle.js';
-import { resetWalletStores } from '../store-wallet.js';
-import { resetCraftingStores } from '../store-crafting.js';
-import { resetItemLedger } from '../store-item-ledger.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
+import { memoryAdminRepo } from '../modules/admin/memory.repository.js';
 
 beforeEach(async () => {
-  for (const file of ['data-users.json', 'data-sessions.json', 'data-sanctions.json', 'data-profiles.json', 'data-wallets.json', 'data-ledger.json', 'data-blueprints.json', 'data-item-ledger.json', 'data-battles.json', 'data-battle-events.json', 'data-battle-results.json']) {
-    for (const suffix of ['', '.bak']) {
-      try { require('fs').unlinkSync(require('path').join(process.cwd(), file + suffix)); } catch {}
-    }
-  }
-  resetAuthStores();
   resetAllRepos();
-  resetBattleStores();
-  resetWalletStores();
-  resetCraftingStores();
-  resetItemLedger();
+  resetAllMemoryStores();
   const now = new Date().toISOString();
-  await jsonAuthRepo.createUser({ id: 'battle-user', email: 'battle-user@example.test', nickname: 'battle-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
+  await memoryAuthRepo.createUser({ id: 'battle-user', email: 'battle-user@example.test', nickname: 'battle-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-function writeBattleSanction(type: string): void {
+async function writeBattleSanction(type: string): Promise<void> {
   const now = new Date().toISOString();
-  const file = process.env.DATA_FILE_SANCTIONS || require('path').join(process.cwd(), 'data-sanctions.json');
-  require('fs').writeFileSync(file, JSON.stringify([{
+  await memoryAdminRepo.createSanction({
     id: crypto.randomUUID(),
     userId: 'battle-user',
+    operatorId: 'test-operator',
     type,
     status: 'active',
     reasonText: 'regression test',
     startsAt: now,
     createdAt: now,
-  }]));
-  resetAuthStores();
+  });
 }
 
 describe('서버 검증 전투 보상 확정', () => {
@@ -155,7 +143,7 @@ describe('서버 검증 전투 보상 확정', () => {
       bossId: 'boss_ruins_guardian',
       elapsedSeconds: 120,
     });
-    writeBattleSanction('reward_restriction');
+    await writeBattleSanction('reward_restriction');
 
     await expect(endBattleSession(session.id, 'battle-user', {
       totalKills: 1,
@@ -168,7 +156,7 @@ describe('서버 검증 전투 보상 확정', () => {
   });
 
   it('전투 제한 제재가 있으면 새 세션을 만들지 않는다', async () => {
-    writeBattleSanction('battle_restriction');
+    await writeBattleSanction('battle_restriction');
     const { startBattleSession } = await import('../shared/battle-session.js');
 
     await expect(startBattleSession('battle-user', 'stage_01_ruins'))
@@ -183,11 +171,11 @@ describe('서버 검증 전투 보상 확정', () => {
 
     const playerId = 'battle-player-profile-id';
     const now = startedAt.toISOString();
-    await jsonAuthRepo.createProfile({
+    await memoryAuthRepo.createProfile({
       id: crypto.randomUUID(), playerId, userId: 'battle-user',
       nickname: 'battle-user', highestStage: 1, createdAt: now, updatedAt: now,
     });
-    await jsonAuthRepo.createWallet({
+    await memoryAuthRepo.createWallet({
       id: crypto.randomUUID(), playerId, userId: 'battle-user',
       electricity: 0, electricityPerSecond: 1, scrap: 0, balance: 0,
       lastClaimedAt: now, createdAt: now, updatedAt: now,
@@ -253,11 +241,11 @@ describe('서버 검증 전투 보상 확정', () => {
 
     const playerId = 'battle-player-late-stages';
     const now = baseTime.toISOString();
-    await jsonAuthRepo.createProfile({
+    await memoryAuthRepo.createProfile({
       id: crypto.randomUUID(), playerId, userId: 'battle-user',
       nickname: 'battle-user', highestStage: 4, createdAt: now, updatedAt: now,
     });
-    await jsonAuthRepo.createWallet({
+    await memoryAuthRepo.createWallet({
       id: crypto.randomUUID(), playerId, userId: 'battle-user',
       electricity: 0, electricityPerSecond: 1, scrap: 0, balance: 0,
       lastClaimedAt: now, createdAt: now, updatedAt: now,

@@ -7,25 +7,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import jwt from 'jsonwebtoken';
 import EmbeddedPostgres from 'embedded-postgres';
 
-// Isolated data directory: stores read these paths at import time, so set them before importing the app.
-const dataDir = mkdtempSync(join(tmpdir(), 'idle-sec-test-'));
 const ENV_KEYS = [
   'DB_DRIVER', 'AUTH_PROVIDER', 'TRUST_PROXY', 'TRUSTED_PROXY_IPS', 'TRUST_PROXY_HOPS', 'DATABASE_URL',
-  'DATA_FILE', 'DATA_FILE_USERS', 'DATA_FILE_SESSIONS', 'DATA_FILE_SANCTIONS', 'DATA_FILE_PROFILES',
-  'DATA_FILE_WALLETS', 'DATA_FILE_LEDGER', 'DATA_FILE_ADMIN_GRANTS', 'DATA_FILE_ITEM_LEDGER',
 ] as const;
 const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 process.env.AUTH_PROVIDER = 'local';
-process.env.DATA_FILE = join(dataDir, 'data.json');
-process.env.DATA_FILE_USERS = join(dataDir, 'users.json');
-process.env.DATA_FILE_SESSIONS = join(dataDir, 'sessions.json');
-process.env.DATA_FILE_SANCTIONS = join(dataDir, 'sanctions.json');
-process.env.DATA_FILE_PROFILES = join(dataDir, 'profiles.json');
-process.env.DATA_FILE_WALLETS = join(dataDir, 'wallets.json');
-process.env.DATA_FILE_LEDGER = join(dataDir, 'ledger.json');
-process.env.DATA_FILE_ADMIN_GRANTS = join(dataDir, 'admin-grants.json');
-process.env.DATA_FILE_ITEM_LEDGER = join(dataDir, 'item-ledger.json');
 delete process.env.TRUST_PROXY;
 delete process.env.TRUSTED_PROXY_IPS;
 delete process.env.TRUST_PROXY_HOPS;
@@ -33,7 +20,8 @@ delete process.env.DATABASE_URL;
 
 const { app } = await import('../app.js');
 const { resetAllRepos } = await import('../provider.js');
-const { jsonAuthRepo, resetAuthStores } = await import('../store-auth.js');
+const { resetAllMemoryStores } = await import('../core/testing/memory-registry.js');
+const { memoryAuthRepo } = await import('../modules/auth/memory.repository.js');
 const { clearRateLimits } = await import('../shared/rate-limit.js');
 const { clearIdempotencyCache } = await import('../shared/idempotency.js');
 const { withPostgresConnection, closePostgresPool } = await import('../db/postgres-connection.js');
@@ -72,11 +60,11 @@ async function exhaust(send: () => Promise<Response>, times: number, expected: n
 }
 
 beforeEach(() => {
-  process.env.DB_DRIVER = 'json';
+  process.env.DB_DRIVER = 'memory';
   clearRateLimits();
   clearIdempotencyCache();
   resetAllRepos();
-  resetAuthStores();
+  resetAllMemoryStores();
 });
 
 afterEach(() => {
@@ -90,12 +78,11 @@ afterAll(() => {
   clearRateLimits();
   clearIdempotencyCache();
   resetAllRepos();
-  resetAuthStores();
+  resetAllMemoryStores();
   for (const key of ENV_KEYS) {
     if (originalEnv[key] === undefined) delete process.env[key];
     else process.env[key] = originalEnv[key];
   }
-  rmSync(dataDir, { recursive: true, force: true });
 });
 
 describe('인증 라우트 IP 단위 rate limit (신뢰 프록시 뒤)', () => {
@@ -279,7 +266,7 @@ describe('GET /metrics 운영자 인증', () => {
   beforeEach(async () => {
     const now = new Date().toISOString();
     for (const [id, role] of [['metrics-admin', 'admin'], ['metrics-user', 'user']] as const) {
-      await jsonAuthRepo.createUser({
+      await memoryAuthRepo.createUser({
         id, email: `${id}@example.test`, nickname: id,
         passwordHash: 'secret-hash', status: 'active', role, createdAt: now, updatedAt: now,
       });
@@ -348,7 +335,7 @@ describe('PostgreSQL: 요청 트랜잭션 롤백에도 rate limit 카운터 유�
   });
 
   afterEach(() => {
-    process.env.DB_DRIVER = 'json';
+    process.env.DB_DRIVER = 'memory';
     delete process.env.DATABASE_URL;
     resetAllRepos();
   });

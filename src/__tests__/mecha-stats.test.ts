@@ -1,17 +1,13 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { app } from '../app.js';
 import { endBattleSession, reportBattleEvent, selectUpgrade, startBattleSession } from '../shared/battle-session.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import jwt from 'jsonwebtoken';
 import { getBattleRepo, getCraftingRepo, resetAllRepos } from '../provider.js';
-import { resetAuthStores, jsonAuthRepo } from '../store-auth.js';
-import { resetBattleStores } from '../store-battle.js';
-import { resetWalletStores } from '../store-wallet.js';
-import { resetCraftingStores } from '../store-crafting.js';
-import { resetItemLedger } from '../store-item-ledger.js';
-import { jsonPartsRepo, resetPartsStores } from '../store-parts.js';
-import { resetResearchStores } from '../store-research.js';
+import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
+import { memoryPartsRepo } from '../modules/mecha/memory.repository.js';
 import { ALL_UPGRADES } from '../data/upgrades.js';
 import {
   applyBattleUpgrades,
@@ -38,21 +34,10 @@ function slot(overrides: Partial<EquipSlot>): EquipSlot {
 }
 
 beforeEach(async () => {
-  for (const file of ['data-users.json', 'data-sessions.json', 'data-sanctions.json', 'data-profiles.json', 'data-wallets.json', 'data-ledger.json', 'data-blueprints.json', 'data-item-ledger.json', 'data-battles.json', 'data-battle-events.json', 'data-battle-results.json', 'data-parts.json', 'data-equip.json', 'data-research.json']) {
-    for (const suffix of ['', '.bak']) {
-      try { require('fs').unlinkSync(require('path').join(process.cwd(), file + suffix)); } catch {}
-    }
-  }
-  resetAuthStores();
   resetAllRepos();
-  resetBattleStores();
-  resetWalletStores();
-  resetCraftingStores();
-  resetItemLedger();
-  resetPartsStores();
-  resetResearchStores();
+  resetAllMemoryStores();
   const now = new Date().toISOString();
-  await jsonAuthRepo.createUser({ id: 'battle-user', email: 'battle-user@example.test', nickname: 'battle-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
+  await memoryAuthRepo.createUser({ id: 'battle-user', email: 'battle-user@example.test', nickname: 'battle-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
 });
 
 afterEach(() => {
@@ -204,8 +189,8 @@ describe('GET /api/mecha/stats + 전투 세션 스냅샷', () => {
   });
 
   it('보유·장착 파츠가 API 응답과 새 전투 세션 스냅샷에 반영된다', async () => {
-    await jsonPartsRepo.grantPart('battle-user', 'heavy_frame', 'frame');
-    await jsonPartsRepo.equipPart('battle-user', 'heavy_frame', 'frame');
+    await memoryPartsRepo.grantPart('battle-user', 'heavy_frame', 'frame');
+    await memoryPartsRepo.equipPart('battle-user', 'heavy_frame', 'frame');
 
     const res = await app.request('/api/mecha/stats', { headers: headers() });
     const body = await res.json();
@@ -339,7 +324,7 @@ describe('강화 offer/select 흐름', () => {
     vi.useFakeTimers();
     const startedAt = new Date('2026-01-01T00:00:00.000Z');
     vi.setSystemTime(startedAt);
-    await jsonAuthRepo.createWallet({
+    await memoryAuthRepo.createWallet({
       id: crypto.randomUUID(), playerId: 'battle-user', userId: 'battle-user',
       electricity: 0, electricityPerSecond: 1, scrap: 0, balance: 0,
       lastClaimedAt: startedAt.toISOString(), createdAt: startedAt.toISOString(), updatedAt: startedAt.toISOString(),
@@ -365,7 +350,7 @@ describe('강화 offer/select 흐름', () => {
     const startedAt = new Date('2026-01-01T00:00:00.000Z');
     vi.setSystemTime(startedAt);
     if (withWallet) {
-      await jsonAuthRepo.createWallet({
+      await memoryAuthRepo.createWallet({
         id: crypto.randomUUID(), playerId: 'battle-user', userId: 'battle-user',
         electricity: 0, electricityPerSecond: 1, scrap: 0, balance: 0,
         lastClaimedAt: startedAt.toISOString(), createdAt: startedAt.toISOString(), updatedAt: startedAt.toISOString(),

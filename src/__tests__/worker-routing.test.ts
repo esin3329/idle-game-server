@@ -1,4 +1,4 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { describe, expect, it, vi } from 'vitest';
 

@@ -10,7 +10,7 @@ import {
 import { eq, and, or, inArray, desc, count, like, gte, lte, gt, isNull } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { AppError } from '../../shared/errors.js';
-import { postgresWalletRepo } from '../../db/postgres-wallet.repository.js';
+import { postgresWalletRepo } from '../economy/postgres.repository.js';
 import type { AdminRepository, AuditLogFilter, SecurityEventFilter } from '../../core/ports/admin.port.js';
 import { postgresTimestampToIso } from '../../db/postgres-timestamps.js';
 

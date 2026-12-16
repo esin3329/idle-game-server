@@ -10,11 +10,11 @@ const originalEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[k
 const ORIGIN_A = 'https://a.example.test';
 const ORIGIN_B = 'https://b.example.test';
 // app.ts 는 import 시점에 CORS_ORIGIN 을 읽는다.
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 process.env.CORS_ORIGIN = `${ORIGIN_A},${ORIGIN_B}`;
 
 const { default: worker } = await import('../worker.js');
-const { jsonBattleRepo } = await import('../store-battle.js');
+const { memoryBattleRepo } = await import('../modules/battle/memory.repository.js');
 const { resetAllRepos } = await import('../provider.js');
 const { STAGES } = await import('../data/stages.js');
 
@@ -79,7 +79,7 @@ function createVirtualCache() {
 
 let cache: ReturnType<typeof createVirtualCache>;
 let catalogName: string;
-let getStages: MockInstance<typeof jsonBattleRepo.getStages>;
+let getStages: MockInstance<typeof memoryBattleRepo.getStages>;
 let connect: ReturnType<typeof vi.fn>;
 let background: Promise<unknown>[];
 
@@ -127,7 +127,7 @@ function expectNoSharedCachingLeak(response: Response): void {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(START);
-  process.env.DB_DRIVER = 'json';
+  process.env.DB_DRIVER = 'memory';
   resetAllRepos();
   background = [];
   cache = createVirtualCache();
@@ -136,7 +136,7 @@ beforeEach(() => {
   vi.spyOn(Client.prototype, 'connect').mockImplementation(connect as any);
   vi.spyOn(Client.prototype, 'end').mockImplementation((async () => {}) as any);
   catalogName = 'catalog-v1';
-  getStages = vi.spyOn(jsonBattleRepo, 'getStages')
+  getStages = vi.spyOn(memoryBattleRepo, 'getStages')
     .mockImplementation(async () => [{ ...STAGES[0]!, name: catalogName }]);
 });
 

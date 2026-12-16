@@ -1,10 +1,8 @@
-process.env.DB_DRIVER = 'json';
+process.env.DB_DRIVER = 'memory';
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Hono } from 'hono';
 import jwt from 'jsonwebtoken';
-import fs from 'node:fs';
-import path from 'node:path';
 
 // Fake Postgres handle so the real Postgres repositories can be exercised for ledger/transaction behavior.
 const fakePg = vi.hoisted(() => {
@@ -40,18 +38,8 @@ import { postgresCraftingRepo } from '../modules/crafting/postgres.repository.js
 import { resetAllMemoryStores } from '../core/testing/memory-registry.js';
 import { RESEARCH_TREE } from '../data/research.js';
 import { itemLedger } from '../db/postgres-schema.js';
-import { jsonMechaConfigRepo, resetPartsStores } from '../store-parts.js';
-import { resetCraftingStores } from '../store-crafting.js';
-import { resetResearchStores } from '../store-research.js';
-import { resetItemLedger } from '../store-item-ledger.js';
 import { resetAllRepos } from '../provider.js';
-import { jsonAuthRepo, resetAuthStores } from '../store-auth.js';
-
-const DATA_FILES = [
-  'data-users.json', 'data-sessions.json', 'data-sanctions.json', 'data-profiles.json', 'data-wallets.json',
-  'data-parts.json', 'data-equip.json', 'data-configs.json', 'data-research.json', 'data-item-ledger.json',
-  'data-blueprints.json', 'data-crafts.json',
-];
+import { memoryAuthRepo } from '../modules/auth/memory.repository.js';
 
 function createApp() {
   const app = new Hono();
@@ -74,21 +62,13 @@ const idemHeaders = () => ({ ...jsonHeaders(), 'Idempotency-Key': crypto.randomU
 const VALID_CONFIG = { name: 'alpha', frame: 'medium_frame', weapon: 'machine_gun', core: 'assault_core', module: 'power_module' };
 
 beforeEach(async () => {
-  for (const file of DATA_FILES) {
-    try { fs.unlinkSync(path.join(process.cwd(), file)); } catch { /* not present */ }
-  }
   resetAllRepos();
-  resetAuthStores();
-  resetPartsStores();
-  resetCraftingStores();
-  resetResearchStores();
-  resetItemLedger();
   resetAllMemoryStores();
   fakePg.state.profileRows = [];
   fakePg.state.inserts = [];
   fakePg.state.transactions = 0;
   const now = new Date().toISOString();
-  await jsonAuthRepo.createUser({ id: 'module-user', email: 'module-user@example.test', nickname: 'module-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
+  await memoryAuthRepo.createUser({ id: 'module-user', email: 'module-user@example.test', nickname: 'module-user', passwordHash: '', status: 'active', role: 'user', createdAt: now, updatedAt: now });
 });
 
 afterEach(() => {
@@ -160,8 +140,8 @@ describe('GET /mecha/configs', () => {
     const { id } = await created.json();
     await app.request(`/mecha/configs/${id}/activate`, { method: 'POST', headers: auth() });
 
-    const getConfigs = vi.spyOn(jsonMechaConfigRepo, 'getConfigs');
-    const getActive = vi.spyOn(jsonMechaConfigRepo, 'getActiveConfig');
+    const getConfigs = vi.spyOn(memoryMechaConfigRepo, 'getConfigs');
+    const getActive = vi.spyOn(memoryMechaConfigRepo, 'getActiveConfig');
     const res = await app.request('/mecha/configs', { headers: auth() });
     expect(res.status).toBe(200);
     const body = await res.json();
