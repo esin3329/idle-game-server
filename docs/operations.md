@@ -156,13 +156,14 @@ npx wrangler rollback
 
 ## 9. CI
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)는 `master` push와 pull request에서 세 잡을 돌립니다.
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)는 `master` push와 pull request에서 네 잡을 돌립니다. `migrate`는 `master` push에서만 실행됩니다.
 
 | 잡 | 내용 |
 |---|---|
 | `unit` | Node 20·22. `npm ci`, `tsc --noEmit`, `npm test`, `npm run build`, `npm audit --audit-level=high` |
 | `postgres` | Node 22, 15분. `npm run test:postgres` (embedded PostgreSQL 스키마·RLS·API) |
 | `worker` | Node 22, 15분. `npm ci --prefix admin`, `npm --prefix admin test`, `npm run build:admin`, `npm run type-check:cloudflare`, `wrangler deploy --dry-run` |
+| `migrate` | Node 22, 15분. `master` push에서 앞 세 잡이 통과한 뒤 `npm run db:migrate:postgres` (`DATABASE_URL`은 저장소 secret `SUPABASE_DATABASE_URL`). 시크릿이 없으면 건너뜁니다 |
 
 ## 10. 점검 체크리스트
 
