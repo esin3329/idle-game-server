@@ -6,14 +6,15 @@ import {
   getUserSanctions, suspendUser, unsuspendUser, createSanction, revokeSanction,
   createGrant,
 } from '../api';
-import type { Sanction, WalletLedgerEntry } from '../types';
 import GameOpsAnalysis from '../components/GameOpsAnalysis';
 
 function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
+      type="button"
+      aria-pressed={active}
       onClick={onClick}
-      className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+      className={`whitespace-nowrap shrink-0 min-h-[44px] px-3.5 sm:px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
         active ? 'bg-indigo-100 text-indigo-700' : 'text-gray-500 hover:bg-gray-100'
       }`}
     >
@@ -21,6 +22,66 @@ function TabButton({ active, onClick, children }: { active: boolean; onClick: ()
     </button>
   );
 }
+
+type HistoryColumn<T> = {
+  label: string;
+  render: (item: T) => React.ReactNode;
+  numeric?: boolean;
+};
+
+function HistoryList<T extends { id: string }>({ items, columns, emptyText = '기록이 없습니다' }: {
+  items: T[] | undefined;
+  columns: HistoryColumn<T>[];
+  emptyText?: string;
+}) {
+  if (!items?.length) return <p className="text-sm text-gray-400">{emptyText}</p>;
+
+  return (
+    <>
+      <div className="md:hidden space-y-2.5">
+        {items.map((item) => (
+          <dl key={item.id} className="rounded-lg border border-gray-200 bg-gray-50/50 p-3.5 space-y-2 text-sm">
+            {columns.map(({ label, render }) => {
+              const value = render(item);
+              return value != null && (
+                <div key={label} className="flex items-baseline justify-between gap-3">
+                  <dt className="shrink-0 text-xs text-gray-500">{label}</dt>
+                  <dd className="min-w-0 text-right break-words">{value}</dd>
+                </div>
+              );
+            })}
+          </dl>
+        ))}
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-sm whitespace-nowrap">
+          <thead>
+            <tr className="border-b border-gray-200">
+              {columns.map(({ label, numeric }) => (
+                <th key={label} className={`py-2 px-3 text-gray-500 ${numeric ? 'text-right' : 'text-left'}`}>{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={item.id} className="even:bg-gray-50">
+                {columns.map(({ label, render, numeric }) => (
+                  <td key={label} className={`py-2 px-3 ${numeric ? 'text-right' : ''}`}>{render(item)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function Timestamp({ date }: { date: string }) {
+  return <time className="text-xs text-gray-500" dateTime={date}>{new Date(date).toLocaleString()}</time>;
+}
+
+const inputClass = 'w-full min-w-0 text-base sm:text-sm min-h-[44px] px-3 py-2 border border-gray-300 bg-white rounded-lg';
 
 export default function UserDetail() {
   const { id } = useParams<{ id: string }>();
@@ -32,7 +93,6 @@ export default function UserDetail() {
   const [sanctionType, setSanctionType] = useState('suspension');
   const [sanctionReason, setSanctionReason] = useState('');
   const [sanctionExpiry, setSanctionExpiry] = useState('');
-  const [grantType, setGrantType] = useState('currency');
   const [grantCode, setGrantCode] = useState('electricity');
   const [grantAmount, setGrantAmount] = useState(0);
   const [grantReason, setGrantReason] = useState('');
@@ -92,7 +152,7 @@ export default function UserDetail() {
   });
 
   const grantMutation = useMutation({
-    mutationFn: () => createGrant(id!, grantType, grantCode, grantAmount, grantReason),
+    mutationFn: () => createGrant(id!, 'currency', grantCode, grantAmount, grantReason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-user-wallet', id] });
       setGrantAmount(0);
@@ -105,15 +165,15 @@ export default function UserDetail() {
 
   return (
     <div>
-      <Link to="/users" className="text-sm text-indigo-600 hover:text-indigo-800 mb-4 inline-block">← 사용자 목록</Link>
+      <Link to="/users" className="inline-flex items-center min-h-[36px] py-1 text-sm text-indigo-600 hover:text-indigo-800 mb-3 sm:mb-4">← 사용자 목록</Link>
 
       {/* User info header */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
-        <div className="flex items-start justify-between">
-          <div>
-            <h2 className="text-xl font-bold">{user.nickname}</h2>
-            <p className="text-sm text-gray-500 mt-1">{user.email}</p>
-            <div className="flex gap-2 mt-2">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-5 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold break-words">{user.nickname}</h2>
+            <p className="text-sm text-gray-500 mt-1 break-words">{user.email}</p>
+            <div className="flex flex-wrap gap-2 mt-2">
               <span className={`px-2 py-0.5 rounded text-xs font-medium ${
                 user.role === 'admin' ? 'bg-purple-100 text-purple-700' :
                 user.role === 'operator' ? 'bg-blue-100 text-blue-700' :
@@ -124,26 +184,26 @@ export default function UserDetail() {
               }`}>{user.status}</span>
             </div>
           </div>
-          <div className="text-right text-sm text-gray-500">
-            <p>ID: <span className="font-mono">{user.id}</span></p>
-            {user.playerId && <p>Player: <span className="font-mono">{user.playerId}</span></p>}
+          <div className="min-w-0 sm:text-right text-sm text-gray-500">
+            <p>ID: <span className="font-mono break-all">{user.id}</span></p>
+            {user.playerId && <p>Player: <span className="font-mono break-all">{user.playerId}</span></p>}
           </div>
         </div>
 
         {/* Wallet summary */}
         {user.wallet && (
-          <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-gray-100">
+          <div className="grid grid-cols-3 gap-2 sm:gap-4 mt-4 pt-4 border-t border-gray-100">
             <div className="text-center">
               <p className="text-xs text-gray-500">⚡ 전기</p>
-              <p className="text-lg font-bold">{user.wallet.electricity?.toLocaleString()}</p>
+              <p className="text-base sm:text-lg font-bold break-words">{user.wallet.electricity?.toLocaleString()}</p>
             </div>
             <div className="text-center">
               <p className="text-xs text-gray-500">🔩 스크랩</p>
-              <p className="text-lg font-bold">{user.wallet.scrap?.toLocaleString()}</p>
+              <p className="text-base sm:text-lg font-bold break-words">{user.wallet.scrap?.toLocaleString()}</p>
             </div>
             <div className="text-center">
               <p className="text-xs text-gray-500">💰 잔액</p>
-              <p className="text-lg font-bold">{user.wallet.balance?.toLocaleString()}</p>
+              <p className="text-base sm:text-lg font-bold break-words">{user.wallet.balance?.toLocaleString()}</p>
             </div>
           </div>
         )}
@@ -152,28 +212,32 @@ export default function UserDetail() {
       {/* Quick actions */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
         {/* Suspend / Unsuspend */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-5">
           <h3 className="text-sm font-semibold mb-3">🚫 계정 제재</h3>
           {user.status === 'suspended' ? (
             <button
+              type="button"
               onClick={() => unsuspendMutation.mutate()}
-              className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm transition-colors"
+              disabled={unsuspendMutation.isPending}
+              className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm transition-colors disabled:opacity-50"
             >
               정지 해제
             </button>
           ) : (
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                aria-label="정지 사유"
                 value={suspendReason}
                 onChange={(e) => setSuspendReason(e.target.value)}
                 placeholder="정지 사유..."
-                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none"
+                className={`${inputClass} sm:flex-1`}
               />
               <button
+                type="button"
                 onClick={() => suspendMutation.mutate()}
                 disabled={!suspendReason || suspendMutation.isPending}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm transition-colors disabled:opacity-50"
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm transition-colors disabled:opacity-50"
               >
                 정지
               </button>
@@ -182,33 +246,37 @@ export default function UserDetail() {
         </div>
 
         {/* Grant */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-5">
           <h3 className="text-sm font-semibold mb-3">💰 재화 지급</h3>
-          <div className="flex gap-2 mb-2">
-            <select value={grantCode} onChange={(e) => setGrantCode(e.target.value)} className="px-2 py-2 border border-gray-300 rounded-lg text-sm outline-none">
+          <div className="flex flex-col sm:flex-row gap-2 mb-2">
+            <select aria-label="지급 재화" value={grantCode} onChange={(e) => setGrantCode(e.target.value)} className={`${inputClass} sm:flex-1`}>
               <option value="electricity">⚡ 전기</option>
               <option value="scrap">🔩 스크랩</option>
             </select>
             <input
               type="number"
+              inputMode="numeric"
+              aria-label="지급 수량"
               value={grantAmount}
               onChange={(e) => setGrantAmount(Number(e.target.value))}
               placeholder="수량"
-              className="w-24 px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none"
+              className={`${inputClass} sm:flex-1`}
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"
+              aria-label="지급 사유"
               value={grantReason}
               onChange={(e) => setGrantReason(e.target.value)}
               placeholder="지급 사유 (5자 이상)..."
-              className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none"
+              className={`${inputClass} sm:flex-1`}
             />
             <button
+              type="button"
               onClick={() => grantMutation.mutate()}
               disabled={!grantReason || grantReason.length < 5 || grantAmount <= 0 || grantMutation.isPending}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm transition-colors disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm transition-colors disabled:opacity-50"
             >
               지급
             </button>
@@ -219,7 +287,7 @@ export default function UserDetail() {
       <GameOpsAnalysis userId={id!} />
 
       {/* Tabs */}
-      <div className="flex gap-2 mb-4">
+      <div className="flex gap-2 mb-4 overflow-x-auto pb-1 -mx-1 px-1">
         <TabButton active={tab === 'wallet'} onClick={() => setTab('wallet')}>💰 재화 원장</TabButton>
         <TabButton active={tab === 'sanctions'} onClick={() => setTab('sanctions')}>🚫 제재 내역</TabButton>
         <TabButton active={tab === 'items'} onClick={() => setTab('items')}>📦 아이템 원장</TabButton>
@@ -227,176 +295,151 @@ export default function UserDetail() {
       </div>
 
       {/* Tab content */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-5">
         {tab === 'wallet' && (
-          <div>
+          <>
             <h3 className="text-sm font-semibold mb-3">재화 변동 기록</h3>
-            {(walletLedger?.ledger ?? []).length === 0 ? (
-              <p className="text-sm text-gray-400">기록이 없습니다</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-200">
-                      <th className="text-left py-2 px-3 text-gray-500">시간</th>
-                      <th className="text-left py-2 px-3 text-gray-500">재화</th>
-                      <th className="text-right py-2 px-3 text-gray-500">변동</th>
-                      <th className="text-right py-2 px-3 text-gray-500">잔액</th>
-                      <th className="text-left py-2 px-3 text-gray-500">출처</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(walletLedger!.ledger).map((entry: WalletLedgerEntry, i: number) => (
-                      <tr key={entry.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
-                        <td className="py-2 px-3 text-xs text-gray-500">{new Date(entry.createdAt).toLocaleString()}</td>
-                        <td className="py-2 px-3">{entry.currency}</td>
-                        <td className={`py-2 px-3 text-right font-medium ${entry.amount >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                          {entry.amount >= 0 ? '+' : ''}{entry.amount.toLocaleString()}
-                        </td>
-                        <td className="py-2 px-3 text-right">{entry.balanceAfter.toLocaleString()}</td>
-                        <td className="py-2 px-3 text-gray-500">{entry.source}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+            <HistoryList
+              items={walletLedger?.ledger}
+              columns={[
+                { label: '시간', render: (entry) => <Timestamp date={entry.createdAt} /> },
+                { label: '재화', render: (entry) => entry.currency },
+                {
+                  label: '변동', numeric: true,
+                  render: ({ amount }) => (
+                    <span className={`font-medium ${amount >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                      {amount >= 0 ? '+' : ''}{amount.toLocaleString()}
+                    </span>
+                  ),
+                },
+                { label: '잔액', numeric: true, render: (entry) => entry.balanceAfter.toLocaleString() },
+                { label: '출처', render: (entry) => <span className="text-gray-500">{entry.source}</span> },
+              ]}
+            />
+          </>
         )}
 
         {tab === 'sanctions' && (
-          <div>
+          <>
             <h3 className="text-sm font-semibold mb-3">제재 내역</h3>
-            {/* New sanction form */}
-            <div className="flex gap-2 mb-4 p-3 bg-gray-50 rounded-lg">
-              <select value={sanctionType} onChange={(e) => setSanctionType(e.target.value)} className="px-2 py-1.5 border border-gray-300 rounded text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex gap-2.5 mb-4 p-3 bg-gray-50 rounded-lg">
+              <select
+                aria-label="제재 유형"
+                value={sanctionType}
+                onChange={(e) => setSanctionType(e.target.value)}
+                className={`${inputClass} lg:w-auto`}
+              >
                 <option value="suspension">계정 정지</option>
                 <option value="battle_restriction">전투 제한</option>
                 <option value="reward_restriction">보상 제한</option>
               </select>
-              <input type="text" value={sanctionReason} onChange={(e) => setSanctionReason(e.target.value)} placeholder="제재 사유 (5자 이상)..." className="flex-1 px-3 py-1.5 border border-gray-300 rounded text-sm outline-none" />
-              <input type="date" value={sanctionExpiry} onChange={(e) => setSanctionExpiry(e.target.value)} className="px-2 py-1.5 border border-gray-300 rounded text-sm" />
-              <button onClick={() => sanctionMutation.mutate()} disabled={!sanctionReason || sanctionReason.length < 5 || sanctionMutation.isPending} className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded text-sm disabled:opacity-50">
+              <input
+                type="text"
+                aria-label="제재 사유"
+                value={sanctionReason}
+                onChange={(e) => setSanctionReason(e.target.value)}
+                placeholder="제재 사유 (5자 이상)..."
+                className={`${inputClass} lg:flex-1`}
+              />
+              <input
+                type="date"
+                aria-label="제재 만료일"
+                value={sanctionExpiry}
+                onChange={(e) => setSanctionExpiry(e.target.value)}
+                className={`${inputClass} lg:w-auto`}
+              />
+              <button
+                type="button"
+                onClick={() => sanctionMutation.mutate()}
+                disabled={sanctionReason.length < 5 || sanctionMutation.isPending}
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm whitespace-nowrap disabled:opacity-50"
+              >
                 제재 추가
               </button>
             </div>
-
-            {(sanctions?.sanctions ?? []).length === 0 ? (
-              <p className="text-sm text-gray-400">제재 내역이 없습니다</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-200">
-                      <th className="text-left py-2 px-3 text-gray-500">시간</th>
-                      <th className="text-left py-2 px-3 text-gray-500">유형</th>
-                      <th className="text-left py-2 px-3 text-gray-500">사유</th>
-                      <th className="text-left py-2 px-3 text-gray-500">상태</th>
-                      <th className="text-left py-2 px-3 text-gray-500"></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(sanctions!.sanctions).map((s: Sanction, i: number) => (
-                      <tr key={s.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
-                        <td className="py-2 px-3 text-xs text-gray-500">{new Date(s.createdAt).toLocaleString()}</td>
-                        <td className="py-2 px-3">{s.type}</td>
-                        <td className="py-2 px-3 max-w-[200px] truncate">{s.reasonText}</td>
-                        <td className="py-2 px-3">
-                          <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                            s.status === 'active' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-600'
-                          }`}>{s.status}</span>
-                        </td>
-                        <td className="py-2 px-3">
-                          {s.status === 'active' && (
-                            <button
-                              onClick={() => revokeMutation.mutate({ sId: s.id, reason: '관리자 철회' })}
-                              className="text-xs text-indigo-600 hover:text-indigo-800"
-                            >
-                              철회
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+            <HistoryList
+              items={sanctions?.sanctions}
+              emptyText="제재 내역이 없습니다"
+              columns={[
+                { label: '시간', render: (sanction) => <Timestamp date={sanction.createdAt} /> },
+                { label: '유형', render: (sanction) => sanction.type },
+                {
+                  label: '사유',
+                  render: ({ reasonText }) => (
+                    <span className="break-words md:block md:max-w-[200px] md:truncate" title={reasonText}>{reasonText}</span>
+                  ),
+                },
+                {
+                  label: '상태',
+                  render: ({ status }) => (
+                    <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                      status === 'active' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-600'
+                    }`}>{status}</span>
+                  ),
+                },
+                {
+                  label: '관리',
+                  render: (sanction) => sanction.status === 'active' ? (
+                    <button
+                      type="button"
+                      onClick={() => revokeMutation.mutate({ sId: sanction.id, reason: '관리자 철회' })}
+                      disabled={revokeMutation.isPending}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-medium disabled:opacity-50"
+                    >
+                      철회
+                    </button>
+                  ) : null,
+                },
+              ]}
+            />
+          </>
         )}
 
         {tab === 'items' && (
-          <div>
+          <>
             <h3 className="text-sm font-semibold mb-3">아이템 획득 기록</h3>
-            {(items?.items ?? []).length === 0 ? (
-              <p className="text-sm text-gray-400">기록이 없습니다</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-200">
-                      <th className="text-left py-2 px-3 text-gray-500">시간</th>
-                      <th className="text-left py-2 px-3 text-gray-500">유형</th>
-                      <th className="text-left py-2 px-3 text-gray-500">아이템</th>
-                      <th className="text-right py-2 px-3 text-gray-500">수량</th>
-                      <th className="text-left py-2 px-3 text-gray-500">출처</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(items!.items).map((item: any, i: number) => (
-                      <tr key={item.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
-                        <td className="py-2 px-3 text-xs text-gray-500">{new Date(item.createdAt).toLocaleString()}</td>
-                        <td className="py-2 px-3">{item.itemType}</td>
-                        <td className="py-2 px-3 font-mono text-xs">{item.itemId}</td>
-                        <td className="py-2 px-3 text-right">{item.quantity}</td>
-                        <td className="py-2 px-3 text-gray-500">{item.source}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+            <HistoryList
+              items={items?.items}
+              columns={[
+                { label: '시간', render: (item) => <Timestamp date={item.createdAt} /> },
+                { label: '유형', render: (item) => item.itemType },
+                { label: '아이템', render: (item) => <span className="font-mono text-xs break-all">{item.itemId}</span> },
+                { label: '수량', numeric: true, render: (item) => item.quantity },
+                { label: '출처', render: (item) => <span className="text-gray-500">{item.source}</span> },
+              ]}
+            />
+          </>
         )}
 
         {tab === 'battles' && (
-          <div>
+          <>
             <h3 className="text-sm font-semibold mb-3">전투 기록</h3>
-            {(battles?.battles ?? []).length === 0 ? (
-              <p className="text-sm text-gray-400">전투 기록이 없습니다</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-200">
-                      <th className="text-left py-2 px-3 text-gray-500">시작</th>
-                      <th className="text-left py-2 px-3 text-gray-500">스테이지</th>
-                      <th className="text-left py-2 px-3 text-gray-500">상태</th>
-                      <th className="text-right py-2 px-3 text-gray-500">처치</th>
-                      <th className="text-right py-2 px-3 text-gray-500">보상</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(battles!.battles).map((b: any, i: number) => (
-                      <tr key={b.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
-                        <td className="py-2 px-3 text-xs text-gray-500">{new Date(b.startTime).toLocaleString()}</td>
-                        <td className="py-2 px-3 font-mono text-xs">{b.stageId?.slice(0, 12)}</td>
-                        <td className="py-2 px-3">
-                          <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                            b.status === 'completed' ? 'bg-green-100 text-green-700' :
-                            b.status === 'active' ? 'bg-blue-100 text-blue-700' :
-                            'bg-gray-100 text-gray-600'
-                          }`}>{b.status}</span>
-                        </td>
-                        <td className="py-2 px-3 text-right">{b.totalKills}</td>
-                        <td className="py-2 px-3 text-right">{b.rewardScrap?.toLocaleString()}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+            <HistoryList
+              items={battles?.battles}
+              emptyText="전투 기록이 없습니다"
+              columns={[
+                { label: '시작', render: (battle) => <Timestamp date={battle.startTime} /> },
+                {
+                  label: '스테이지',
+                  render: ({ stageId }) => (
+                    <span className="font-mono text-xs break-all md:block md:max-w-[16ch] md:truncate" title={stageId}>{stageId}</span>
+                  ),
+                },
+                {
+                  label: '상태',
+                  render: ({ status }) => (
+                    <span className={`px-2 py-0.5 rounded text-xs font-medium ${
+                      status === 'completed' ? 'bg-green-100 text-green-700' :
+                      status === 'active' ? 'bg-blue-100 text-blue-700' :
+                      'bg-gray-100 text-gray-600'
+                    }`}>{status}</span>
+                  ),
+                },
+                { label: '처치', numeric: true, render: (battle) => battle.totalKills },
+                { label: '보상', numeric: true, render: (battle) => battle.rewardScrap?.toLocaleString() },
+              ]}
+            />
+          </>
         )}
       </div>
     </div>

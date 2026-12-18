@@ -1,3 +1,43 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Clipping keeps the document as the sticky header's scroll container. */
+html,
+body.overflow-x-hidden {
+  overflow-x: clip;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* :root gives these selectors precedence over Tailwind's sm:text-sm in landscape. */
+@media (pointer: coarse) {
+  :root input,
+  :root select,
+  :root textarea {
+    font-size: 16px;
+  }
+}
+
+@layer utilities {
+  .safe-top {
+    padding-top: calc(var(--safe-y, 0px) + env(safe-area-inset-top, 0px));
+  }
+
+  .safe-bottom {
+    padding-bottom: calc(var(--safe-y, 0px) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .safe-x {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+}
