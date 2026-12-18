@@ -1,6 +1,6 @@
 # 관리자 UI
 
-기준일: 2026-11-27. 구현은 `admin/`입니다. 의존성 버전은 [admin/package.json](../admin/package.json) 선언값입니다.
+2026-12-18 기준으로 관리자 UI는 `admin/`에 구현되어 있습니다. 의존성 버전은 [admin/package.json](../admin/package.json) 선언값입니다.
 
 ## 기술 스택
 
@@ -8,14 +8,14 @@
 |---|---|
 | UI | React `^18.3.1`, react-dom `^18.3.1` |
 | 라우팅 | `react-router-dom` `7.18.4` (v7, caret 없음) |
-| 빌드 | Vite `^5.3.4`, `@vitejs/plugin-react` `^4.3.1`, TypeScript `^5.5.3` |
+| 빌드 | Vite `^6.4.6`, `@vitejs/plugin-react` `^4.7.0`, TypeScript `^5.5.3` |
 | 스타일 | Tailwind CSS `^3.4.6`, PostCSS, autoprefixer |
 | 서버 상태 | `@tanstack/react-query` `^5.51.0` |
-| 테스트 | Vitest `^3.2.7` (`npm test` = `vitest run`) |
+| 테스트 | Vitest `^4.1.12` (`npm test` = `vitest run`) |
 
 HTTP는 `fetch`입니다. 별도 axios 클라이언트는 없습니다.
 
-## 화면 (8개)
+## 화면 (9개)
 
 라우트 정의: [admin/src/App.tsx](../admin/src/App.tsx). `/`는 `ProtectedRoute` + `Layout`이고 인덱스는 `/dashboard`로 보냅니다. 알 수 없는 경로는 `/`로 보냅니다.
 
@@ -27,10 +27,11 @@ HTTP는 `fetch`입니다. 별도 axios 클라이언트는 없습니다.
 | 사용자 상세 | `/users/:id` | `pages/UserDetail.tsx`. 아래 탭과 GameOps |
 | 계정 제재 | `/sanctions` | `pages/Sanctions.tsx` |
 | 재화 지급 | `/grants` | `pages/Grants.tsx`. electricity/scrap 등 |
-| 보안 이벤트 | `/security` | `pages/SecurityEvents.tsx`. 심각도 필터, 검토 처리 |
+| 보안 이벤트 | `/security` | `pages/SecurityEvents.tsx`. 유형·심각도 필터, 검토 처리 |
 | 감사 로그 | `/audit-logs` | `pages/AuditLogs.tsx`. 액션 필터 |
+| 운영자 관리 | `/operators` | `pages/Operators.tsx`. 운영자 조회·추가와 역할 변경. `admin` 또는 `administrator` 전용 |
 
-사이드바(`components/Layout.tsx`)에는 대시보드, 사용자 검색, 계정 제재, 재화 지급, 보안 이벤트, 감사 로그가 있습니다. 로그인은 사이드바 밖입니다.
+공통 메뉴(`components/Layout.tsx`)에는 대시보드, 사용자 검색, 계정 제재, 재화 지급, 보안 이벤트, 감사 로그가 있습니다. 관리자에게는 운영자 관리도 표시합니다. 로그인 화면에서는 공통 메뉴를 표시하지 않습니다.
 
 ### 사용자 상세 탭
 
@@ -54,6 +55,18 @@ HTTP는 `fetch`입니다. 별도 axios 클라이언트는 없습니다.
 - 화면 문구: 서버 기록과 운영 문서로 초안을 만들며 재화나 계정은 변경하지 않습니다. 성공 시 판정(`confirmed` / `suspected` / `insufficient_evidence`)과 답변 초안 복사가 있습니다.
 - 대응 절차 문서: [runbooks/missing-reward.md](./runbooks/missing-reward.md), [runbooks/duplicate-grant.md](./runbooks/duplicate-grant.md), [runbooks/battle-rejected.md](./runbooks/battle-rejected.md)
 
+## 모바일 반응형 지원
+
+| 화면 너비 | 목록과 입력 양식 | 내비게이션 |
+|---|---|---|
+| `< 768px` | 목록은 카드로 표시합니다. 좁은 화면에서는 입력란을 세로로 쌓고 주요 버튼을 전체 너비로 표시합니다. | 상단 바를 고정하고 메뉴 버튼으로 왼쪽에서 슬라이드되는 탐색 서랍을 엽니다. |
+| `768px ≤ 너비 < 1024px` | 표가 넓으면 표 안에서만 가로로 스크롤합니다. | 휴대폰과 같은 상단 바와 서랍을 사용합니다. |
+| `>= 1024px` | 표와 여러 열의 입력 양식을 사용합니다. | 왼쪽 사이드바를 항상 표시합니다. |
+
+- 카드에서는 ID와 사유를 줄바꿈해 전체 내용을 보여 줍니다. 보안 이벤트의 **검토**를 누르면 해당 카드 안에서 노트를 입력할 수 있습니다. 결정을 선택하면 즉시 저장됩니다.
+- 기본 입력란, 주요 버튼, 검색 결과와 페이지 이동 버튼은 높이를 최소 44px(`min-h-[44px]`)로 유지합니다. 철회·검토 등 짧은 작업 버튼은 최소 36px입니다.
+- iOS Safari의 입력 시 자동 확대를 줄이기 위해 작은 화면의 기본 입력 글자는 16px(`text-base sm:text-sm`)로 설정합니다. 공통 레이아웃은 `viewport-fit=cover`와 안전 영역 여백, `100dvh`로 노치와 브라우저 도구 모음의 높이 변화에 대응합니다.
+
 ## 디렉터리
 
 ```
@@ -69,8 +82,8 @@ admin/
 │   ├── context/AuthContext.tsx
 │   ├── components/Layout.tsx
 │   ├── components/GameOpsAnalysis.tsx
-│   ├── pages/              # Login, Dashboard, Users, UserDetail, Sanctions, Grants, SecurityEvents, AuditLogs
-│   └── __tests__/admin-smoke.test.ts
+│   ├── pages/              # 로그인, 대시보드, 사용자 및 운영 관리 화면
+│   └── __tests__/          # API·인증 및 반응형 화면 스모크 테스트
 └── dist/                   # vite build 출력. Worker 정적 자산
 ```
 
@@ -110,7 +123,7 @@ npm run deploy:cloudflare    # 빌드 후 wrangler deploy
 
 ## 테스트
 
-[admin/src/__tests__/admin-smoke.test.ts](../admin/src/__tests__/admin-smoke.test.ts)는 `api.ts` 계약만 봅니다. `fetch`와 `localStorage`를 스텁합니다. 실제 서버·브라우저 렌더는 하지 않습니다.
+[admin-smoke.test.ts](../admin/src/__tests__/admin-smoke.test.ts)는 `fetch`와 `localStorage`를 스텁해 API 계약과 로그인 흐름을 검증합니다.
 
 다루는 범위:
 
@@ -119,6 +132,8 @@ npm run deploy:cloudflare    # 빌드 후 wrangler deploy
 - `401` → refresh → 재시도
 - 사용자 목록·제재·지급·정지 경로와 메서드·본문
 - 서버 오류의 `ApiError` 전파
+
+반응형 스모크 테스트는 Node에서 `renderToStaticMarkup`으로 화면 구조를 확인합니다. `mobile-shell.test.ts`는 공통 메뉴와 로그인 화면을, [mobile-ops-pages.test.ts](../admin/src/__tests__/mobile-ops-pages.test.ts)는 운영 관리 5개 화면의 카드와 표, 입력란과 운영자 접근 제한을 검증합니다. 실제 화면 너비에 따른 전환과 가로 스크롤은 브라우저에서 확인합니다.
 
 실행 (저장소 루트, CI `worker` 잡과 동일):
 
