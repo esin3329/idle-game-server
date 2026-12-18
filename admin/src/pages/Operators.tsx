@@ -7,6 +7,7 @@ import type { Operator } from '../types';
 type OperatorRole = 'operator' | 'admin';
 
 const MIN_PASSWORD_LENGTH = 8;
+const fieldClass = 'w-full min-w-0 px-3 py-2 border border-gray-300 rounded-lg text-base sm:text-sm min-h-[44px] focus:ring-2 focus:ring-indigo-500 outline-none';
 
 function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
@@ -23,7 +24,7 @@ function errorMessage(err: unknown): string {
 function ErrorBanner({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <div role="alert" className="mb-4 px-4 py-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+    <div role="alert" className="mb-4 px-4 py-3 break-words bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
       {errorMessage(error)}
     </div>
   );
@@ -73,7 +74,7 @@ function RoleChangeForm({
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)} className="text-xs text-indigo-600 hover:text-indigo-800">
+      <button onClick={() => setOpen(true)} className="min-h-[36px] px-3 py-1.5 whitespace-nowrap rounded-lg bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
         역할 변경
       </button>
     );
@@ -85,7 +86,7 @@ function RoleChangeForm({
   const canSubmit = changed && reason.trim().length >= 1 && !lastAdminDemotion && !mutation.isPending;
 
   return (
-    <div className="space-y-2 min-w-[240px]">
+    <div className="w-full md:min-w-[240px] space-y-2">
       <ErrorBanner error={mutation.error} />
       {lastAdminDemotion && (
         <p role="alert" className="text-xs text-red-600">마지막 활성 관리자는 강등할 수 없습니다.</p>
@@ -95,12 +96,12 @@ function RoleChangeForm({
           본인 계정입니다. 역할을 변경하면 본인 권한이 즉시 달라질 수 있습니다.
         </p>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-col sm:flex-row gap-2">
         <select
           value={role}
           onChange={(e) => setRole(e.target.value as OperatorRole | '')}
           aria-label="변경할 역할"
-          className="px-2 py-1 border border-gray-300 rounded-lg text-xs outline-none"
+          className="w-full sm:w-auto px-2 py-1 border border-gray-300 rounded-lg text-base sm:text-xs min-h-[40px] sm:min-h-0 focus:ring-2 focus:ring-indigo-500 outline-none"
         >
           {currentRole === '' && <option value="">선택</option>}
           <option value="operator">operator</option>
@@ -111,20 +112,21 @@ function RoleChangeForm({
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           placeholder="변경 사유 (필수)"
-          className="flex-1 px-2 py-1 border border-gray-300 rounded-lg text-xs outline-none"
+          aria-label="변경 사유"
+          className="min-w-0 sm:flex-1 px-2 py-1 border border-gray-300 rounded-lg text-base sm:text-xs min-h-[40px] sm:min-h-0 focus:ring-2 focus:ring-indigo-500 outline-none"
         />
       </div>
       <div className="flex gap-2">
         <button
           onClick={() => { if (role !== '') mutation.mutate(role); }}
           disabled={!canSubmit}
-          className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs transition-colors disabled:opacity-50"
+          className="min-h-[36px] px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs transition-colors disabled:opacity-50"
         >
           {mutation.isPending ? '처리 중...' : '적용'}
         </button>
         <button
           onClick={() => { setOpen(false); mutation.reset(); }}
-          className="px-3 py-1 text-xs text-gray-500 hover:text-gray-700"
+          className="min-h-[36px] px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50"
         >
           취소
         </button>
@@ -160,11 +162,11 @@ function CreateOperatorForm({ disabled }: { disabled: boolean }) {
   };
 
   return (
-    <form onSubmit={submit} className="bg-white rounded-xl shadow-sm border border-gray-200 p-5 mb-6">
+    <form onSubmit={submit} className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-5 mb-4 sm:mb-6">
       <h3 className="text-sm font-semibold mb-3">운영자 추가</h3>
       <ErrorBanner error={mutation.error} />
       {disabled && (
-        <div role="alert" className="mb-4 px-4 py-3 bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg text-sm">
+        <div role="alert" className="mb-4 px-4 py-3 break-words bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg text-sm">
           AUTH_PROVIDER=supabase 모드에서는 관리자 UI의 새 운영자 계정 생성이 지원되지 않습니다.
         </div>
       )}
@@ -174,57 +176,61 @@ function CreateOperatorForm({ disabled }: { disabled: boolean }) {
         </div>
       )}
       <fieldset disabled={disabled} className="contents">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">이메일</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none"
-          />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+          <label>
+            <span className="block text-xs text-gray-500 mb-1">이메일</span>
+            <input
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className={fieldClass}
+            />
+          </label>
+          <label>
+            <span className="block text-xs text-gray-500 mb-1">닉네임</span>
+            <input
+              type="text"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              className={fieldClass}
+            />
+          </label>
+          <label>
+            <span className="block text-xs text-gray-500 mb-1">비밀번호 ({MIN_PASSWORD_LENGTH}자 이상)</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              className={fieldClass}
+            />
+            {passwordTooShort && (
+              <span className="block text-xs text-red-600 mt-1">비밀번호는 {MIN_PASSWORD_LENGTH}자 이상이어야 합니다.</span>
+            )}
+          </label>
+          <label>
+            <span className="block text-xs text-gray-500 mb-1">역할</span>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as OperatorRole)}
+              className={fieldClass}
+            >
+              <option value="operator">operator</option>
+              <option value="admin">admin</option>
+            </select>
+          </label>
         </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">닉네임</label>
-          <input
-            type="text"
-            value={nickname}
-            onChange={(e) => setNickname(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">비밀번호 ({MIN_PASSWORD_LENGTH}자 이상)</label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="new-password"
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none"
-          />
-          {passwordTooShort && (
-            <p className="text-xs text-red-600 mt-1">비밀번호는 {MIN_PASSWORD_LENGTH}자 이상이어야 합니다.</p>
-          )}
-        </div>
-        <div>
-          <label className="block text-xs text-gray-500 mb-1">역할</label>
-          <select
-            value={role}
-            onChange={(e) => setRole(e.target.value as OperatorRole)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm outline-none"
-          >
-            <option value="operator">operator</option>
-            <option value="admin">admin</option>
-          </select>
-        </div>
-      </div>
-      <button
-        type="submit"
-        disabled={!valid || mutation.isPending}
-        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm transition-colors disabled:opacity-50"
-      >
-        {mutation.isPending ? '처리 중...' : '운영자 추가'}
-      </button>
+        <button
+          type="submit"
+          disabled={!valid || mutation.isPending}
+          className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm transition-colors disabled:opacity-50"
+        >
+          {mutation.isPending ? '처리 중...' : '운영자 추가'}
+        </button>
       </fieldset>
     </form>
   );
@@ -242,8 +248,8 @@ export default function Operators() {
   if (!isAdmin) {
     return (
       <div>
-        <h2 className="text-xl font-bold mb-6">🛡️ 운영자 관리</h2>
-        <div role="alert" className="px-4 py-3 bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg text-sm">
+        <h2 className="text-lg sm:text-xl font-bold mb-4 sm:mb-6">🛡️ 운영자 관리</h2>
+        <div role="alert" className="p-4 sm:p-5 break-words bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg text-sm">
           접근 권한 없음: 운영자 목록 조회 및 관리는 admin/administrator 권한 전용입니다.
         </div>
       </div>
@@ -258,15 +264,15 @@ export default function Operators() {
 
   return (
     <div>
-      <h2 className="text-xl font-bold mb-6">🛡️ 운영자 관리</h2>
+      <h2 className="text-lg sm:text-xl font-bold mb-4 sm:mb-6">🛡️ 운영자 관리</h2>
 
-      <div className="mb-4 px-4 py-3 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg text-sm">
+      <div className="mb-4 p-4 sm:p-5 break-words bg-blue-50 border border-blue-200 text-blue-800 rounded-lg text-sm">
         비밀번호 변경은 관리자 웹 UI에서 지원하지 않습니다. 서버 운영 담당자가 계정 역할·상태를 유지하는 전용 비밀번호 재설정 절차(npm run db:reset-operator-password)로 처리해야 합니다.
       </div>
 
       <CreateOperatorForm disabled={authProvider === 'supabase'} />
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-5">
         <h3 className="text-sm font-semibold mb-3">운영자 목록</h3>
         <ErrorBanner error={isError ? error : null} />
         {isLoading ? (
@@ -274,39 +280,62 @@ export default function Operators() {
         ) : operators.length === 0 && !isError ? (
           <p className="text-sm text-gray-400 py-4 text-center">운영자가 없습니다</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-gray-200">
-                  <th className="text-left py-2 px-3 text-gray-500">이메일</th>
-                  <th className="text-left py-2 px-3 text-gray-500">닉네임</th>
-                  <th className="text-left py-2 px-3 text-gray-500">역할</th>
-                  <th className="text-left py-2 px-3 text-gray-500">상태</th>
-                  <th className="text-left py-2 px-3 text-gray-500">생성일</th>
-                  <th className="text-left py-2 px-3 text-gray-500">역할 변경</th>
-                </tr>
-              </thead>
-              <tbody>
-                {operators.map((op, i) => (
-                  <tr key={op.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
-                    <td className="py-2 px-3">{op.email}</td>
-                    <td className="py-2 px-3">{op.nickname}</td>
-                    <td className="py-2 px-3"><RoleBadge role={op.role} /></td>
-                    <td className="py-2 px-3"><StatusBadge status={op.status} /></td>
-                    <td className="py-2 px-3 text-xs text-gray-500">{new Date(op.createdAt).toLocaleString()}</td>
-                    <td className="py-2 px-3">
-                      <RoleChangeForm
-                        key={`${op.id}:${op.role}`}
-                        operator={op}
-                        activeAdminCount={activeAdminCount}
-                        isSelf={userId !== null && op.id === userId}
-                      />
-                    </td>
+          <>
+            <div className="md:hidden space-y-2.5">
+              {operators.map((op) => (
+                <article key={op.id} className="rounded-lg border border-gray-200 bg-gray-50/50 p-3.5 space-y-2">
+                  <div>
+                    <h4 className="break-words text-sm font-semibold">{op.nickname}</h4>
+                    <p className="break-all text-sm text-gray-600">{op.email}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <RoleBadge role={op.role} />
+                    <StatusBadge status={op.status} />
+                  </div>
+                  <p className="text-xs text-gray-500">생성일 {new Date(op.createdAt).toLocaleString()}</p>
+                  <RoleChangeForm
+                    key={`${op.id}:${op.role}`}
+                    operator={op}
+                    activeAdminCount={activeAdminCount}
+                    isSelf={userId !== null && op.id === userId}
+                  />
+                </article>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-200 whitespace-nowrap">
+                    <th className="text-left py-2 px-3 text-gray-500">이메일</th>
+                    <th className="text-left py-2 px-3 text-gray-500">닉네임</th>
+                    <th className="text-left py-2 px-3 text-gray-500">역할</th>
+                    <th className="text-left py-2 px-3 text-gray-500">상태</th>
+                    <th className="text-left py-2 px-3 text-gray-500">생성일</th>
+                    <th className="text-left py-2 px-3 text-gray-500">역할 변경</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {operators.map((op, i) => (
+                    <tr key={op.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
+                      <td className="py-2 px-3 min-w-[150px] max-w-[280px] break-all">{op.email}</td>
+                      <td className="py-2 px-3 min-w-[90px] max-w-[180px] break-words">{op.nickname}</td>
+                      <td className="py-2 px-3 whitespace-nowrap"><RoleBadge role={op.role} /></td>
+                      <td className="py-2 px-3 whitespace-nowrap"><StatusBadge status={op.status} /></td>
+                      <td className="py-2 px-3 whitespace-nowrap text-xs text-gray-500">{new Date(op.createdAt).toLocaleString()}</td>
+                      <td className="py-2 px-3">
+                        <RoleChangeForm
+                          key={`${op.id}:${op.role}`}
+                          operator={op}
+                          activeAdminCount={activeAdminCount}
+                          isSelf={userId !== null && op.id === userId}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>
