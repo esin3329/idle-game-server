@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useQuery, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { listOperators, createOperator, updateOperatorRole, ApiError } from '../api';
 import { useAuth } from '../context/AuthContext';
 import type { Operator } from '../types';
@@ -47,47 +47,119 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
+type RoleDraft = {
+  originalRole: string;
+  role: OperatorRole | '';
+  reason: string;
+  error?: unknown;
+};
+
+type RoleUpdate = { id: string; role: OperatorRole; reason: string };
+const roleMutationKey = ['operator-role'];
+
+// 카드와 표는 동시에 마운트되므로 초안과 요청 상태를 운영자 ID별로 공유한다.
+export function useRoleChanges(operators: Operator[]) {
+  const client = useQueryClient();
+  const [drafts, setDrafts] = useState(() => new Map<string, RoleDraft>());
+
+  useEffect(() => {
+    setDrafts((current) => {
+      if (!current.size) return current;
+      const next = new Map<string, RoleDraft>();
+      for (const op of operators) {
+        const draft = current.get(op.id);
+        if (draft?.originalRole === op.role) next.set(op.id, draft);
+      }
+      return next.size === current.size ? current : next;
+    });
+  }, [operators]);
+
+  function setDraft(id: string, draft?: RoleDraft) {
+    setDrafts((current) => {
+      const next = new Map(current);
+      if (draft) next.set(id, draft);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  const pendingIds = useMutationState({
+    filters: { mutationKey: roleMutationKey, status: 'pending' },
+    select: ({ state }) => (state.variables as RoleUpdate).id,
+  });
+  const mutation = useMutation({
+    mutationKey: roleMutationKey,
+    mutationFn: ({ id, role, reason }: RoleUpdate) => updateOperatorRole(id, role, reason),
+    onSuccess: async (_, { id }) => {
+      await client.invalidateQueries({ queryKey: ['operators'] });
+      setDraft(id);
+    },
+    onError: (error, { id }) => {
+      setDrafts((current) => {
+        const draft = current.get(id);
+        return draft ? new Map(current).set(id, { ...draft, error }) : current;
+      });
+    },
+  });
+
+  // React가 버튼을 비활성화하기 전 연속 클릭도 요청 캐시에서 즉시 차단한다.
+  function isSaving(id: string) {
+    return client.isMutating({
+      mutationKey: roleMutationKey,
+      predicate: ({ state }) => (state.variables as RoleUpdate).id === id,
+    }) > 0;
+  }
+
+  return {
+    drafts,
+    pendingIds,
+    edit(id: string, draft?: RoleDraft) {
+      if (!isSaving(id)) setDraft(id, draft);
+    },
+    submit(update: RoleUpdate) {
+      if (!isSaving(update.id)) mutation.mutate(update);
+    },
+  };
+}
+
 function RoleChangeForm({
   operator,
   activeAdminCount,
   isSelf,
+  changes,
 }: {
   operator: Operator;
   activeAdminCount: number;
   isSelf: boolean;
+  changes: ReturnType<typeof useRoleChanges>;
 }) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const { id } = operator;
+  const draft = changes.drafts.get(id);
+  const isPending = changes.pendingIds.includes(id);
   // 현재 역할이 operator/admin이면 그대로 선택해 두고, 그 외 특수 역할은 명시적으로 고르게 한다.
-  const currentRole: OperatorRole | '' = operator.role === 'operator' || operator.role === 'admin' ? operator.role : '';
-  const [role, setRole] = useState<OperatorRole | ''>(currentRole);
-  const [reason, setReason] = useState('');
+  const currentRole = operator.role === 'operator' || operator.role === 'admin' ? operator.role : '';
 
-  const mutation = useMutation({
-    mutationFn: (newRole: OperatorRole) => updateOperatorRole(operator.id, newRole, reason.trim()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['operators'] });
-      setOpen(false);
-      setReason('');
-    },
-  });
-
-  if (!open) {
+  if (!draft || draft.originalRole !== operator.role) {
     return (
-      <button onClick={() => setOpen(true)} className="min-h-[36px] px-3 py-1.5 whitespace-nowrap rounded-lg bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
+      <button
+        onClick={() => changes.edit(id, { originalRole: operator.role, role: currentRole, reason: '' })}
+        disabled={isPending}
+        className="min-h-[36px] px-3 py-1.5 whitespace-nowrap rounded-lg bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+      >
         역할 변경
       </button>
     );
   }
 
+  const { role, reason } = draft;
   const targetIsActiveAdmin = operator.status === 'active' && (operator.role === 'admin' || operator.role === 'administrator');
   const lastAdminDemotion = targetIsActiveAdmin && role === 'operator' && activeAdminCount <= 1;
   const changed = role !== '' && role !== operator.role;
-  const canSubmit = changed && reason.trim().length >= 1 && !lastAdminDemotion && !mutation.isPending;
+  const canSubmit = changed && reason.trim().length >= 1 && !lastAdminDemotion && !isPending;
 
   return (
     <div className="w-full md:min-w-[240px] space-y-2">
-      <ErrorBanner error={mutation.error} />
+      <ErrorBanner error={isPending ? null : draft.error} />
       {lastAdminDemotion && (
         <p role="alert" className="text-xs text-red-600">마지막 활성 관리자는 강등할 수 없습니다.</p>
       )}
@@ -99,9 +171,10 @@ function RoleChangeForm({
       <div className="flex flex-col sm:flex-row gap-2">
         <select
           value={role}
-          onChange={(e) => setRole(e.target.value as OperatorRole | '')}
+          onChange={(e) => changes.edit(id, { ...draft, role: e.target.value as OperatorRole | '', error: null })}
+          disabled={isPending}
           aria-label="변경할 역할"
-          className="w-full sm:w-auto px-2 py-1 border border-gray-300 rounded-lg text-base sm:text-xs min-h-[40px] sm:min-h-0 focus:ring-2 focus:ring-indigo-500 outline-none"
+          className="w-full sm:w-auto px-2 py-1 border border-gray-300 rounded-lg min-h-[44px] md:min-h-[36px] text-base md:text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
         >
           {currentRole === '' && <option value="">선택</option>}
           <option value="operator">operator</option>
@@ -110,23 +183,25 @@ function RoleChangeForm({
         <input
           type="text"
           value={reason}
-          onChange={(e) => setReason(e.target.value)}
+          onChange={(e) => changes.edit(id, { ...draft, reason: e.target.value, error: null })}
+          disabled={isPending}
           placeholder="변경 사유 (필수)"
           aria-label="변경 사유"
-          className="min-w-0 sm:flex-1 px-2 py-1 border border-gray-300 rounded-lg text-base sm:text-xs min-h-[40px] sm:min-h-0 focus:ring-2 focus:ring-indigo-500 outline-none"
+          className="min-w-0 sm:flex-1 px-2 py-1 border border-gray-300 rounded-lg min-h-[44px] md:min-h-[36px] text-base md:text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
         />
       </div>
       <div className="flex gap-2">
         <button
-          onClick={() => { if (role !== '') mutation.mutate(role); }}
+          onClick={() => { if (canSubmit) changes.submit({ id, role, reason: reason.trim() }); }}
           disabled={!canSubmit}
           className="min-h-[36px] px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs transition-colors disabled:opacity-50"
         >
-          {mutation.isPending ? '처리 중...' : '적용'}
+          {isPending ? '처리 중...' : '적용'}
         </button>
         <button
-          onClick={() => { setOpen(false); mutation.reset(); }}
-          className="min-h-[36px] px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50"
+          onClick={() => changes.edit(id)}
+          disabled={isPending}
+          className="min-h-[36px] px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
         >
           취소
         </button>
@@ -236,6 +311,81 @@ function CreateOperatorForm({ disabled }: { disabled: boolean }) {
   );
 }
 
+export function OperatorList({
+  operators,
+  userId,
+  changes,
+}: {
+  operators: Operator[];
+  userId: string | null;
+  changes: ReturnType<typeof useRoleChanges>;
+}) {
+  const activeAdminCount = operators.filter(
+    (op) => op.status === 'active' && (op.role === 'admin' || op.role === 'administrator'),
+  ).length;
+
+  const roleForm = (op: Operator) => (
+    <RoleChangeForm
+      key={`${op.id}:${op.role}`}
+      operator={op}
+      activeAdminCount={activeAdminCount}
+      isSelf={userId !== null && op.id === userId}
+      changes={changes}
+    />
+  );
+
+  return (
+    <>
+      <div className="md:hidden space-y-2.5">
+        {operators.map((op) => (
+          <article key={op.id} className="rounded-lg border border-gray-200 bg-gray-50/50 p-3.5 space-y-2">
+            <div>
+              <h4 className="break-words text-sm font-semibold">{op.nickname}</h4>
+              <p className="break-all text-sm text-gray-600">{op.email}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <RoleBadge role={op.role} />
+              <StatusBadge status={op.status} />
+            </div>
+            <p className="text-xs text-gray-500">생성일 {new Date(op.createdAt).toLocaleString()}</p>
+            {roleForm(op)}
+          </article>
+        ))}
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-gray-200 whitespace-nowrap">
+              <th className="text-left py-2 px-3 text-gray-500">이메일</th>
+              <th className="text-left py-2 px-3 text-gray-500">닉네임</th>
+              <th className="text-left py-2 px-3 text-gray-500">역할</th>
+              <th className="text-left py-2 px-3 text-gray-500">상태</th>
+              <th className="text-left py-2 px-3 text-gray-500">생성일</th>
+              <th className="text-left py-2 px-3 text-gray-500">역할 변경</th>
+            </tr>
+          </thead>
+          <tbody>
+            {operators.map((op, i) => (
+              <tr key={op.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
+                <td className="py-2 px-3 min-w-[150px] max-w-[280px] break-all">{op.email}</td>
+                <td className="py-2 px-3 min-w-[90px] max-w-[180px] break-words">{op.nickname}</td>
+                <td className="py-2 px-3 whitespace-nowrap"><RoleBadge role={op.role} /></td>
+                <td className="py-2 px-3 whitespace-nowrap"><StatusBadge status={op.status} /></td>
+                <td className="py-2 px-3 whitespace-nowrap text-xs text-gray-500">{new Date(op.createdAt).toLocaleString()}</td>
+                <td className="py-2 px-3">
+                  {roleForm(op)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+const emptyOperators: Operator[] = [];
+
 export default function Operators() {
   const { isAuthenticated, isAdmin, userId, authProvider, sessionKey } = useAuth();
   // 세션/계정 전환 시 이전 계정의 캐시가 보이지 않도록 키를 격리한다.
@@ -244,6 +394,10 @@ export default function Operators() {
     queryFn: listOperators,
     enabled: isAuthenticated && isAdmin,
   });
+
+  // 오류나 권한 전환 시 이전 목록과 초안이 노출되지 않게 한다.
+  const operators = isAdmin && !isError ? (data?.operators ?? emptyOperators) : emptyOperators;
+  const changes = useRoleChanges(operators);
 
   if (!isAdmin) {
     return (
@@ -255,12 +409,6 @@ export default function Operators() {
       </div>
     );
   }
-
-  // 오류 시 이전 데이터를 렌더링하지 않는다.
-  const operators = isError ? [] : (data?.operators ?? []);
-  const activeAdminCount = operators.filter(
-    (op) => op.status === 'active' && (op.role === 'admin' || op.role === 'administrator'),
-  ).length;
 
   return (
     <div>
@@ -280,62 +428,7 @@ export default function Operators() {
         ) : operators.length === 0 && !isError ? (
           <p className="text-sm text-gray-400 py-4 text-center">운영자가 없습니다</p>
         ) : (
-          <>
-            <div className="md:hidden space-y-2.5">
-              {operators.map((op) => (
-                <article key={op.id} className="rounded-lg border border-gray-200 bg-gray-50/50 p-3.5 space-y-2">
-                  <div>
-                    <h4 className="break-words text-sm font-semibold">{op.nickname}</h4>
-                    <p className="break-all text-sm text-gray-600">{op.email}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <RoleBadge role={op.role} />
-                    <StatusBadge status={op.status} />
-                  </div>
-                  <p className="text-xs text-gray-500">생성일 {new Date(op.createdAt).toLocaleString()}</p>
-                  <RoleChangeForm
-                    key={`${op.id}:${op.role}`}
-                    operator={op}
-                    activeAdminCount={activeAdminCount}
-                    isSelf={userId !== null && op.id === userId}
-                  />
-                </article>
-              ))}
-            </div>
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 whitespace-nowrap">
-                    <th className="text-left py-2 px-3 text-gray-500">이메일</th>
-                    <th className="text-left py-2 px-3 text-gray-500">닉네임</th>
-                    <th className="text-left py-2 px-3 text-gray-500">역할</th>
-                    <th className="text-left py-2 px-3 text-gray-500">상태</th>
-                    <th className="text-left py-2 px-3 text-gray-500">생성일</th>
-                    <th className="text-left py-2 px-3 text-gray-500">역할 변경</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {operators.map((op, i) => (
-                    <tr key={op.id} className={i % 2 === 0 ? '' : 'bg-gray-50'}>
-                      <td className="py-2 px-3 min-w-[150px] max-w-[280px] break-all">{op.email}</td>
-                      <td className="py-2 px-3 min-w-[90px] max-w-[180px] break-words">{op.nickname}</td>
-                      <td className="py-2 px-3 whitespace-nowrap"><RoleBadge role={op.role} /></td>
-                      <td className="py-2 px-3 whitespace-nowrap"><StatusBadge status={op.status} /></td>
-                      <td className="py-2 px-3 whitespace-nowrap text-xs text-gray-500">{new Date(op.createdAt).toLocaleString()}</td>
-                      <td className="py-2 px-3">
-                        <RoleChangeForm
-                          key={`${op.id}:${op.role}`}
-                          operator={op}
-                          activeAdminCount={activeAdminCount}
-                          isSelf={userId !== null && op.id === userId}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+          <OperatorList operators={operators} userId={userId} changes={changes} />
         )}
       </div>
     </div>
