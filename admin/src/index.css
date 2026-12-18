@@ -18,6 +18,15 @@ body.overflow-x-hidden {
   }
 }
 
+/* :root gives these selectors precedence over Tailwind's sm:text-sm in landscape. */
+@media (pointer: coarse) {
+  :root input,
+  :root select,
+  :root textarea {
+    font-size: 16px;
+  }
+}
+
 @layer utilities {
   .safe-top {
     padding-top: calc(var(--safe-y, 0px) + env(safe-area-inset-top, 0px));

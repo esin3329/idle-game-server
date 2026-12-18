@@ -3,7 +3,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import indexHtml from '../../index.html?raw';
 import Layout from '../components/Layout';
 import { getPageTitle, getVisibleNavItems } from '../components/layoutNav';
@@ -51,6 +51,19 @@ describe('관리자 내비게이션', () => {
 });
 
 describe('모바일 셸', () => {
+  it('터치 기기에서는 가로 화면에서도 입력 요소 글자 크기를 16px로 유지한다', async () => {
+    // Vitest replaces CSS imports with an empty string, even for ?raw.
+    const { readFileSync } = await vi.importActual<{
+      readFileSync(path: URL, encoding: 'utf8'): string;
+    }>('node:fs');
+    const indexCss = readFileSync(new URL('../index.css', import.meta.url), 'utf8');
+    const touchRule = indexCss.match(/@media\s*\(pointer: coarse\)\s*\{[^}]+\}/)?.[0] ?? '';
+    for (const tag of ['input', 'select', 'textarea']) {
+      expect(touchRule).toContain(`:root ${tag}`);
+    }
+    expect(touchRule).toContain('font-size: 16px');
+  });
+
   it('로그인 입력란에 모바일 키보드, 자동 완성, 터치 영역을 설정한다', () => {
     const html = renderPage(React.createElement(Login), '/login');
     expect(html).toContain('min-h-[100dvh]');
